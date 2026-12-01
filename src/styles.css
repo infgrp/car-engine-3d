@@ -1,8 +1,8 @@
-/* 발전소 원리 탐구 — 짙은 남색 바탕 위의 유리 판 */
+/* 자동차 엔진 원리 탐구 — 진한 하늘색 바탕 위의 유리 판 */
 :root {
-  --bg0: #061a2c; --bg1: #0b3554; --bg2: #12507a;
-  --glass: rgba(14, 48, 78, 0.62); --glass-b: rgba(160, 215, 255, 0.22);
-  --text: #eaf5ff; --muted: #a9c6dd; --accent: #4fd1ff; --accent2: #ffd23f; --hot: #ff7a4a;
+  --bg0: #00395f; --bg1: #005b93; --bg2: #0077b6;
+  --glass: rgba(0, 72, 122, 0.58); --glass-b: rgba(170, 228, 255, 0.3);
+  --text: #f2fbff; --muted: #c4e6fa; --accent: #7fdcff; --accent2: #ffd23f; --hot: #ff8a5a;
   --radius: 16px;
 }
 * { box-sizing: border-box; }
@@ -10,12 +10,12 @@ html, body { height: 100%; }
 body {
   margin: 0; color: var(--text);
   font: 15px/1.6 "Pretendard", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
-  background: radial-gradient(1200px 700px at 20% -10%, #1b6aa0 0%, transparent 60%), radial-gradient(900px 600px at 110% 20%, #0f4f7c 0%, transparent 55%), linear-gradient(180deg, var(--bg1), var(--bg0));
+  background: radial-gradient(1200px 700px at 20% -10%, #1aa3e8 0%, transparent 60%), radial-gradient(900px 600px at 110% 20%, #0a86c9 0%, transparent 55%), linear-gradient(180deg, var(--bg1), var(--bg0));
   display: flex; flex-direction: column;
 }
 .top { display: flex; align-items: center; gap: 18px; padding: 10px 18px; flex-wrap: wrap; }
 .top h1 { margin: 0; font-size: 20px; letter-spacing: -0.02em; white-space: nowrap; display: flex; align-items: center; gap: 8px; }
-.logo { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: linear-gradient(135deg, #ffd23f, #ff8a3d); color: #3b1d00; font-size: 17px; box-shadow: 0 4px 14px rgba(255, 170, 60, .35); }
+.logo { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: linear-gradient(135deg, #a8ecff, #18a6f0); color: #00324f; font-size: 17px; box-shadow: 0 4px 14px rgba(40, 180, 255, .45); }
 .tabs { display: flex; gap: 6px; flex-wrap: wrap; padding: 4px; border-radius: 14px; background: rgba(255,255,255,.06); border: 1px solid var(--glass-b); backdrop-filter: blur(12px); }
 .tabs button { display: flex; align-items: center; gap: 6px; border: 0; padding: 7px 13px; border-radius: 10px; color: var(--muted); background: transparent; font: inherit; font-size: 14px; cursor: pointer; transition: .2s; }
 .tabs button:hover { color: var(--text); background: rgba(255,255,255,.08); }
@@ -24,7 +24,7 @@ body {
 
 .layout { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 12px; padding: 0 12px 12px; }
 .stage { position: relative; min-height: 420px; border-radius: 20px; overflow: hidden; border: 1px solid var(--glass-b);
-  background: radial-gradient(1100px 700px at 50% 35%, #3a5068 0%, #1b2a3a 60%, #0d1620 100%); box-shadow: 0 18px 50px rgba(0,0,0,.35); }
+  background: radial-gradient(1100px 700px at 50% 30%, #2c9ad8 0%, #0d659f 55%, #053e66 100%); box-shadow: 0 18px 50px rgba(0,0,0,.35); }
 #canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; touch-action: none; }
 .tags { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 .tag { position: absolute; left: 0; top: 0; padding: 1px 7px; border-radius: 7px; font-size: 12px; font-weight: 600; white-space: nowrap;
@@ -132,3 +132,8 @@ table.mini th { color: var(--muted); font-weight: 600; }
 .strokes span.on[data-k="1"] { background: #9fe6a0; }
 .strokes span.on[data-k="2"] { background: #ffb347; }
 .strokes span.on[data-k="3"] { background: #c9b7a8; }
+
+/* 작동만 보기: 옆 판·시점 막대·도움말을 접고 무대를 넓힌다 */
+body.pure .layout { grid-template-columns: minmax(0, 1fr); }
+body.pure .panel, body.pure .cam-bar, body.pure .hint { display: none; }
+.tb[aria-pressed="true"] { background: linear-gradient(135deg, #8fe3ff, #4fb8ff); color: #04233a; font-weight: 700; }

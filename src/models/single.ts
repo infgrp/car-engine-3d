@@ -5,6 +5,7 @@ import type { Ctx, Model, ModelApi } from "../core/types";
 import { V3, clamp, lerp, rad, wrap } from "../core/util";
 import { GEO, STROKE_NAMES, VALVE, computeCycle, fmep, strokeOf, volume, type Cycle } from "../engine/cycle";
 import { Flow, makeCrankshaft, makeGas, makePistonRod, makePort, makeSparkPlug, makeValve } from "../engine/parts";
+import { cycleSeconds, speedControls } from "./common";
 import { drawCycleGraph } from "./graph";
 
 export const single: Model = {
@@ -18,7 +19,7 @@ export const single: Model = {
     { id: "rpm", label: "엔진 회전수", min: 800, max: 6500, step: 100, value: 2000, unit: " rpm", hint: "화면은 아주 느리게 보여 준다. 2000 rpm 이면 실제로는 1초에 약 17 번 폭발한다" },
     { id: "throttle", label: "가속 페달 (스로틀 열림)", min: 10, max: 100, step: 1, value: 60, unit: " %", hint: "스로틀 밸브를 열수록 공기를 많이 들이마셔 연료도 많이 넣고, 폭발 압력과 힘(토크)이 커진다" },
     { id: "adv", label: "점화 시기 (상사점 전)", min: 0, max: 45, step: 1, value: 20, unit: "°", hint: "불이 다 번지는 데 시간이 걸려 상사점보다 조금 일찍 불을 붙인다. 너무 이르면 압축 중에 압력이 올라 손해이고 노킹이 생기며, 너무 늦으면 압력이 덜 오른다" },
-    { id: "cycleSec", label: "한 사이클을 보는 시간", min: 3, max: 24, step: 1, value: 9, unit: " 초" },
+    ...speedControls(22),
     { id: "graph", type: "select", label: "그래프", value: "pv", options: [["pv", "압력-부피 (P-V) 선도"], ["pt", "크랭크 각에 따른 압력"]] },
     { type: "button", label: "▶▮ 다음 행정까지 움직이고 멈추기", action: "step" },
     { type: "button", label: "▶ 계속 돌리기", action: "run" },
@@ -155,7 +156,8 @@ export const single: Model = {
     const tStroke = ctx.label("", V3(0, D + 1.6, -R - 0.6), { cls: "big", maxDist: 200 });
 
     // ── 상태 ──
-    const st = { phi: 330, hold: false, target: -1, cyc: null as Cycle | null, key: "", cycleSec: 9 };
+    const st = { phi: 330, hold: false, target: -1, cyc: null as Cycle | null, key: "", pure: false };
+    const helpers = [gas.gas, gas.flame, inPort.flow.mesh, exPort.flow.mesh, spray.mesh];
     const recompute = () => {
       const k = `${ctx.num("rpm")}|${ctx.num("throttle")}|${ctx.num("adv")}`;
       if (k === st.key && st.cyc) return st.cyc;
@@ -182,9 +184,10 @@ export const single: Model = {
         if (a === "run") { st.hold = false; st.target = -1; }
       },
       stroke: () => strokeOf(st.phi),
+      setPure(on) { st.pure = on; for (const m of helpers) m.setEnabled(!on); },
       update(dt) {
         const cyc = recompute();
-        const sec = ctx.num("cycleSec");
+        const sec = cycleSeconds(ctx);
         if (!st.hold) {
           const dphi = (720 / sec) * dt;
           if (st.target >= 0) {
@@ -198,7 +201,7 @@ export const single: Model = {
         vIn.update(phi); vEx.update(phi);
         for (const n of camPul) n.rotation.z = -rad(phi) / 2;
         const xb = at(cyc.xb, phi), T = at(cyc.T, phi);
-        gas.set(th, phi, xb, T);
+        if (!st.pure) gas.set(th, phi, xb, T);
         const sp = wrap(phi - cyc.spark, 720);
         plug.set(sp < 5 ? 1 - sp / 5 : 0);
         // 기체 흐름: 피스톤이 움직이는 빠르기와 밸브 열림에 비례

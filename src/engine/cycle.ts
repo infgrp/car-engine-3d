@@ -35,11 +35,11 @@ export function valveLift(phi: number, v: { open: number; dur: number; lift: num
 }
 export const valvePeak = (v: { open: number; dur: number }) => wrap(v.open + v.dur / 2, 720);
 
-export interface CycleParams { throttle: number; advance: number; rpm: number }
+export interface CycleParams { throttle: number; advance: number; rpm: number; vvt?: number }
 export interface Cycle {
   p: Float32Array; V: Float32Array; T: Float32Array; xb: Float32Array;
   W: number; Q: number; eta: number; imep: number; pmax: number; phiPmax: number;
-  spark: number; burn0: number; burnDur: number; knock: boolean; pint: number;
+  spark: number; burn0: number; burnDur: number; knock: boolean; pint: number; mAir: number; ivc: number;
 }
 
 /** 한 사이클(1° 간격)을 계산한다 */
@@ -47,7 +47,7 @@ export function computeCycle(o: CycleParams): Cycle {
   const N = 720, p = new Float32Array(N), V = new Float32Array(N), T = new Float32Array(N), xb = new Float32Array(N);
   const pint = 0.22 + 0.78 * clamp(o.throttle, 0, 1);       // 흡기 다기관 압력 (bar)
   const pex = 1.08 + 0.12 * clamp(o.rpm / 6500, 0, 1);
-  const IVC = wrap(VALVE.in.open + VALVE.in.dur, 720), EVO = VALVE.ex.open;
+  const IVC = Math.round(wrap(VALVE.in.open + VALVE.in.dur - (o.vvt ?? 0), 720)), EVO = VALVE.ex.open;   // VVT: 흡기 캠을 앞당기면 흡기 밸브가 일찍 닫힌다
   const spark = 360 - o.advance;
   const burnDur = 42 + 16 * clamp((o.rpm - 1000) / 5000, 0, 1) + 14 * (1 - clamp(o.throttle, 0, 1)); // 연소 기간 (°)
   const burn0 = spark + 7;                                    // 점화 지연
@@ -86,7 +86,7 @@ export function computeCycle(o: CycleParams): Cycle {
   }
   const imep = W / (GEO.vd * 0.1);   // bar
   const knock = o.advance > 18 + 22 * (1 - clamp(o.throttle, 0, 1)) + 10 * clamp((o.rpm - 1500) / 5000, 0, 1) && pmax > 45;
-  return { p, V, T, xb, W, Q: Qfuel, eta: W / Qfuel, imep, pmax, phiPmax, spark, burn0, burnDur, knock, pint };
+  return { p, V, T, xb, W, Q: Qfuel, eta: W / Qfuel, imep, pmax, phiPmax, spark, burn0, burnDur, knock, pint, mAir, ivc: IVC };
 }
 
 /** 마찰 평균 유효 압력 (bar) — 회전이 빠를수록 크다 */

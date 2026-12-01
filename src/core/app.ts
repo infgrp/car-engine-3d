@@ -25,7 +25,7 @@ export function startApp(models: Model[]) {
 
   const state = {
     model: null as Model | null, scene: null as Scene | null, api: null as ModelApi | null, ctx: null as Ctx | null,
-    paused: false, speed: 1, shellMode: "cut", labels: true, quality: true, spin: false, camAnim: null as CamAnim | null,
+    paused: false, speed: 1, shellMode: "cut", labels: true, pure: false, quality: true, spin: false, camAnim: null as CamAnim | null,
   };
 
   function baseScene(scene: Scene) {
@@ -112,7 +112,8 @@ export function startApp(models: Model[]) {
     $("shell-mode").hidden = !ctx.shells.length;
     $("graph-note").textContent = api.graphNote ?? "";
     applyShellMode(); applyQuality();
-    ctx.labels.visible = state.labels;
+    applyLabels();
+    api.setPure?.(state.pure);
     setCam(api.cams[api.defaultCam ?? Object.keys(api.cams)[0]], true);
     if (location.hash.slice(1) !== model.id) history.replaceState(null, "", "#" + model.id);
   }
@@ -221,7 +222,9 @@ export function startApp(models: Model[]) {
     if ((e.target as HTMLElement).closest?.("input, select, textarea, button")) return;
     if (e.key === "+" || e.key === "=") zoomBy(0.8);
     else if (e.key === "-") zoomBy(1.25);
-    else if (e.key.toLowerCase() === "l") $<HTMLInputElement>("show-labels").click();
+    else if (e.key.toLowerCase() === "l") toggleLabels();
+    else if (e.key.toLowerCase() === "p") togglePure();
+    else if (e.key === "Escape" && state.pure) togglePure();
     else if (e.key === " ") { e.preventDefault(); togglePause(); }
   });
 
@@ -254,7 +257,24 @@ export function startApp(models: Model[]) {
   }
   for (const b of document.querySelectorAll<HTMLButtonElement>("#shell-mode button"))
     b.addEventListener("click", () => { state.shellMode = b.dataset.m!; applyShellMode(); });
-  $<HTMLInputElement>("show-labels").addEventListener("change", (e) => { state.labels = (e.target as HTMLInputElement).checked; state.ctx!.labels.visible = state.labels; });
+  function applyLabels() {
+    const b = $("show-labels");
+    if (state.ctx) state.ctx.labels.visible = state.labels && !state.pure;
+    b.setAttribute("aria-pressed", String(state.labels));
+    b.textContent = state.labels ? "🏷 부품 이름 숨기기" : "🏷 부품 이름 보이기";
+  }
+  function toggleLabels() { state.labels = !state.labels; applyLabels(); }
+  function togglePure() {
+    state.pure = !state.pure;
+    document.body.classList.toggle("pure", state.pure);
+    $("pure").setAttribute("aria-pressed", String(state.pure));
+    $("pure").textContent = state.pure ? "↩ 설명 보기로" : "🎬 작동만 보기";
+    applyLabels();
+    state.api?.setPure?.(state.pure);
+    setTimeout(() => { engine.resize(); sizeGraph(); }, 60);
+  }
+  $("show-labels").addEventListener("click", toggleLabels);
+  $("pure").addEventListener("click", togglePure);
   $<HTMLInputElement>("show-quality").addEventListener("change", (e) => { state.quality = (e.target as HTMLInputElement).checked; applyQuality(); });
   $("pause").addEventListener("click", togglePause);
   $<HTMLInputElement>("speed").addEventListener("input", (e) => {

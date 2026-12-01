@@ -45,6 +45,8 @@ export interface ModelApi {
   action?(a: string): void;
   /** 0 흡입 · 1 압축 · 2 폭발(팽창) · 3 배기 — 행정 띠에 표시 */
   stroke?(): number;
+  /** '작동만 보기': 기체 색·흐름 알갱이 같은 설명용 표시를 감춘다 */
+  setPure?(on: boolean): void;
 }
 
 export interface Model {
