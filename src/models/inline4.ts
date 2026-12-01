@@ -51,6 +51,8 @@ export const inline4: Model = {
     <p>실린더 하나는 크랭크축 두 바퀴(720°)에 한 번만 폭발해 힘이 들쭉날쭉하다. 실린더 넷을 180° 씩 어긋나게 폭발시키면 <b>반 바퀴마다 한 번</b> 폭발이 일어나 회전이 훨씬 고르고, 같은 크기에서 더 큰 힘을 낸다.</p>
     <h3>점화 순서 1-3-4-2</h3>
     <p>1·4 번 크랭크 핀은 같은 쪽, 2·3 번은 반대쪽에 있다. 그래서 1·4 번 피스톤이 함께 오르내리고 2·3 번이 반대로 움직인다. 같이 움직이는 짝 가운데 하나는 압축, 하나는 배기 행정이라 폭발은 1 → 3 → 4 → 2 순서로 이어진다.</p>
+    <h3>잘라 보기에서 밸브를 보는 법</h3>
+    <p>실린더마다 흡기 밸브 2 개는 흡기 쪽(앞)에, 배기 밸브 2 개는 배기 쪽(뒤)에 있어 옆에서 보면 배기 밸브가 흡기 밸브 뒤에 숨는다. 그래서 '잘라 보기'에서는 실린더마다 <b>흡기 밸브 하나를 잘라 내고 헤드를 반투명하게</b> 하여, 흡기 밸브(파랑) 하나와 배기 밸브(주황) 하나가 나란히 보이게 했다. 흡입 행정에서는 흡기 밸브만, 배기 행정에서는 배기 밸브만 열린다(상사점 근처 잠깐 동안은 둘 다 열리는 밸브 겹침).</p>
     <h3>DOHC 16밸브 · 가변 밸브 타이밍</h3>
     <p>흡기·배기 캠축이 따로 있고 실린더마다 흡기 2 · 배기 2 밸브가 있다. 흡기 캠 풀리 속 <b>VVT 위상기</b>는 엔진 오일 압력으로 캠축을 풀리보다 몇십 도 앞당기거나 늦춘다. 밸브가 닫히는 때와 두 밸브가 함께 열리는 겹침을 조절해 회전수마다 숨을 잘 쉬게 하고 연비와 배기가스를 좋게 한다('밸브 타이밍' 그래프).</p>
     <h3>엔진을 돕는 장치들</h3>
@@ -105,7 +107,9 @@ export const inline4: Model = {
     /* ── 블록 · 헤드 · 크랭크실 ── */
     const blk = pair("block", 7.4, 6, D, true);
     info(blk, "실린더 블록", "실린더 네 개를 한 덩어리로 부어 만든 블록. 실린더 사이 벽 속에 냉각수 통로가 지나간다. 크랭크축을 따라 세로로 잘라 앞쪽 반을 떼어 냈다.");
-    for (const hd of [pair("headC", 7.8, D, D + 1.0, true, M.alu), pair("headS", 7.8, D + 1.0, D + 5.5, false, M.alu)])
+    // 헤드는 반투명: 뒤쪽(배기 쪽) 반 속의 배기 밸브 줄기 · 스프링이 비쳐 보이게
+    const headGlass = M.mat("headGlass", { color: "#c9cfd4", alpha: 0.3, spec: 0.6, double: true });
+    for (const hd of [pair("headC", 7.8, D, D + 1.0, true, headGlass), pair("headS", 7.8, D + 1.0, D + 5.5, false, headGlass)])
       info(hd, "실린더 헤드", "네 실린더의 연소실 지붕과 16 개의 밸브 구멍, 흡기·배기 통로가 있는 알루미늄 덩어리.");
     const gasket = box(15.6, 0.16, L1 - L0, 3.9, D - 0.02, 0); gasket.scaling.x = 0.5; gasket.material = M.mat("gasketMat", { color: "#3a3f45", metal: true });
     info(gasket, "헤드 개스킷", "블록과 헤드 사이를 막는 얇은 금속판.");
@@ -369,8 +373,8 @@ export const inline4: Model = {
       let flipI = false, flipE = false;
       const m = makeMolecules(scene, 0, u.z, 110, {
         inPath: ports[u.i].inPath, exPath: ports[u.i].exPath,
-        inGap: () => { flipI = !flipI; const v = flipI ? vi : vi2; return v.seat.subtract(v.dir.scale(v.lift() * 0.6 + 0.35)); },
-        exGap: () => { flipE = !flipE; const v = flipE ? ve : ve2; return v.seat.subtract(v.dir.scale(v.lift() * 0.6 + 0.35)); },
+        inGap: () => { flipI = !flipI; const v = flipI || cutMode() ? vi : vi2; return v.seat.subtract(v.dir.scale(v.lift() * 0.6 + 0.35)); },
+        exGap: () => { flipE = !flipE; const v = flipE || cutMode() ? ve2 : ve; return v.seat.subtract(v.dir.scale(v.lift() * 0.6 + 0.35)); },
       });
       ctx.glow.addExcludedMesh(m.mesh); return m;
     });
@@ -458,6 +462,7 @@ export const inline4: Model = {
     const tStart = ctx.label("", V3(11.6, -5, L1 + 2), { cls: "hot", maxDist: 160 });
     // 배기 밸브가 열릴 때: 캠이 밸브를 미는 화살표
     const exArrows = units.map((u) => { const a = makeArrow(ctx, "exPush" + u.i, "#ff7a2a", 0.32); helpers.push(...a.meshes); return a; });
+    const cutMode = () => ctx.shells.length > 0 && !ctx.shells[0].cut.isVisible;
     const cylTags = units.map((u) => ctx.label(`${u.i + 1}번`, V3(-6.5, D + 15, u.z), { cls: "val", maxDist: 160 }));
     const sTags = units.map((u) => ctx.label("", V3(-R, 0.6, 0), { node: u.pr.piston, maxDist: 130 }));
     ctx.label("크랭크축", V3(-4, -4, CZ[1] + 4.8), MD);
@@ -581,11 +586,13 @@ export const inline4: Model = {
           for (const j of [0, 1]) u.vs[j].mat.emissiveColor.set(0.05 * li2, 0.35 * li2, 1.0 * li2);
           for (const j of [2, 3]) u.vs[j].mat.emissiveColor.set(1.0 * le2, 0.45 * le2, 0.05 * le2);
           // 배기 밸브가 열린 동안 바로 앞을 가리는 흡기 밸브를 흐리게 해 뒤의 배기 밸브가 보이게 한다
-          const ghost = !st.pure && le2 > 0.04 && li2 < 0.04 ? 0.15 : 1;
-          for (const j of [0, 1]) for (const m of u.vs[j].parts) m.visibility = ghost;
+          // 잘라 보기: 실린더마다 앞쪽 흡기 밸브 하나(z+)를 잘라 내어 그 뒤의 배기 밸브가 보이게 — 흡기(왼쪽) · 배기(오른쪽)가 나란히
+          const cut = cutMode();
+          for (const m of u.vs[1].parts) m.setEnabled(!cut);
+          u.vs[1].lobe.setEnabled(!cut);
           exPortMs[u.i].emissiveColor.set(0.95 * le2, 0.4 * le2, 0.06 * le2); exPortMs[u.i].alpha = 0.26 + 0.3 * le2;
-          { const v = u.vs[2], top = v.seat.add(v.dir.scale(12.6 - v.lift())), L = 1.2 + 2.4 * le2;
-            exArrows[u.i].set(top.add(v.dir.scale(L)).add(V3(0, 0, 1.25)), v.dir.scale(-L)); exArrows[u.i].node.setEnabled(!st.pure && le2 > 0.04); }
+          { const v = u.vs[3], top = v.seat.add(v.dir.scale(12.6 - v.lift())), L = 1.2 + 2.4 * le2;
+            exArrows[u.i].set(top.add(v.dir.scale(L)), v.dir.scale(-L)); exArrows[u.i].node.setEnabled(!st.pure && le2 > 0.04); }
           cylTags[u.i].set(`${u.i + 1}번 · ${li2 > 0.05 && le2 > 0.05 ? "흡기·배기 함께 열림 (겹침)" : li2 > 0.05 ? `흡기 밸브 열림 ${(u.vs[0].lift() * 10).toFixed(1)} mm` : le2 > 0.05 ? `배기 밸브 열림 ${(u.vs[2].lift() * 10).toFixed(1)} mm` : "밸브 닫힘"}`);
           cylTags[u.i].el.className = "tag " + (le2 > 0.05 ? "hot" : li2 > 0.05 ? "cool" : "val");
           if (!st.pure) u.gas.set(th, ph, firing ? at(cyc.xb, ph) : 0, firing ? at(cyc.T, ph) : 330);

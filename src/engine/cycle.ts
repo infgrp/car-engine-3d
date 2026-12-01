@@ -35,11 +35,11 @@ export function valveLift(phi: number, v: { open: number; dur: number; lift: num
 }
 export const valvePeak = (v: { open: number; dur: number }) => wrap(v.open + v.dur / 2, 720);
 
-export interface CycleParams { throttle: number; advance: number; rpm: number; vvt?: number; boost?: number }
+export interface CycleParams { throttle: number; advance: number; rpm: number; vvt?: number; boost?: number; afr?: number }
 export interface Cycle {
   p: Float32Array; V: Float32Array; T: Float32Array; xb: Float32Array;
   W: number; Q: number; eta: number; imep: number; pmax: number; phiPmax: number;
-  spark: number; burn0: number; burnDur: number; knock: boolean; pint: number; mAir: number; ivc: number;
+  spark: number; burn0: number; burnDur: number; knock: boolean; pint: number; mAir: number; ivc: number; afr: number; misfire: boolean;
 }
 
 /** 한 사이클(1° 간격)을 계산한다 */
@@ -50,11 +50,13 @@ export function computeCycle(o: CycleParams): Cycle {
   const pex = 1.08 + 0.12 * clamp(o.rpm / 6500, 0, 1) + 0.55 * (boost - 1);   // 터빈이 막아 배기 압력도 오른다
   const IVC = Math.round(wrap(VALVE.in.open + VALVE.in.dur - (o.vvt ?? 0), 720)), EVO = VALVE.ex.open;   // VVT: 흡기 캠을 앞당기면 흡기 밸브가 일찍 닫힌다
   const spark = 360 - o.advance;
-  const burnDur = 42 + 16 * clamp((o.rpm - 1000) / 5000, 0, 1) + 14 * (1 - clamp(o.throttle, 0, 1)); // 연소 기간 (°)
+  const afr = o.afr ?? 14.7, misfire = afr > 19.5;
+  const burnDur = (42 + 16 * clamp((o.rpm - 1000) / 5000, 0, 1) + 14 * (1 - clamp(o.throttle, 0, 1))) * (afr > 14.7 ? 1 + 0.16 * (afr - 14.7) : 1 + 0.04 * (14.7 - afr)); // 연소 기간 (°) — 묽으면 느리게 탄다
   const burn0 = spark + 7;                                    // 점화 지연
   for (let i = 0; i < N; i++) V[i] = volume(i % 360);
   // 흡입한 공기·연료 → 연소열 Q (J)
-  const Tin = 320, mAir = (pint * 1e5 * V[IVC] * 1e-6) / (287 * Tin), Qfuel = (mAir / 14.7) * 44e6, Q = Qfuel * 0.92 * 0.82; // 연료의 열 · (연소 효율 · 벽 열손실 뺀) 가스가 받는 열
+  // 연료의 열 · 실제로 타는 몫(진하면 산소가 모자라 일부가 못 탐) · 벽 열손실
+  const Tin = 320, mAir = (pint * 1e5 * V[IVC] * 1e-6) / (287 * Tin), Qfuel = (mAir / afr) * 44e6, Q = misfire ? 0 : (mAir / Math.max(afr, 14.7)) * 44e6 * 0.92 * 0.82 * (afr < 12.5 ? 1.03 : 1);
   const wiebe = (phi: number) => (phi <= burn0 ? 0 : 1 - Math.exp(-5 * ((phi - burn0) / burnDur) ** 3));
   // 흡입 (0 ~ IVC): 배기압에서 흡기압으로
   for (let i = 0; i <= IVC; i++) { p[i] = i < 20 ? pex + (pint - pex) * (i / 20) : pint; T[i] = Tin + 300 * Math.max(0, 1 - i / 40); }
@@ -86,8 +88,8 @@ export function computeCycle(o: CycleParams): Cycle {
     if (p[i] > pmax) { pmax = p[i]; phiPmax = i; }
   }
   const imep = W / (GEO.vd * 0.1);   // bar
-  const knock = o.advance > 18 + 22 * (1 - clamp(o.throttle, 0, 1)) + 10 * clamp((o.rpm - 1500) / 5000, 0, 1) - 12 * (boost - 1) && pmax > 45;
-  return { p, V, T, xb, W, Q: Qfuel, eta: W / Qfuel, imep, pmax, phiPmax, spark, burn0, burnDur, knock, pint, mAir, ivc: IVC };
+  const knock = !misfire && o.advance > 18 + 22 * (1 - clamp(o.throttle, 0, 1)) + 10 * clamp((o.rpm - 1500) / 5000, 0, 1) - 12 * (boost - 1) + 3 * (14.7 - afr) && pmax > 40;
+  return { p, V, T, xb: misfire ? xb.fill(0) : xb, W, Q: Qfuel, eta: W / Qfuel, imep, pmax, phiPmax, spark, burn0, burnDur, knock, pint, mAir, ivc: IVC, afr, misfire };
 }
 
 /** 마찰 평균 유효 압력 (bar) — 회전이 빠를수록 크다 */

@@ -2,12 +2,13 @@
 import { Matrix, Mesh, MeshBuilder, PointLight, Quaternion, TransformNode, Vector3 } from "@babylonjs/core";
 import { addShell, extrudeY, info, pipe, slabWithBores, spline } from "../core/geom";
 import type { Ctx, Model, ModelApi } from "../core/types";
-import { V3, clamp, lerp, rad, wrap } from "../core/util";
+import { TAU, V3, clamp, lerp, rad, wrap } from "../core/util";
 import { GEO, STROKE_NAMES, VALVE, computeCycle, crownY, fmep, strokeOf, volume, type Cycle } from "../engine/cycle";
 import { Flow, makeArrow, makeCrankshaft, makeGas, makePistonRod, makePort, makeSparkPlug, makeValve } from "../engine/parts";
 import { makeMolecules } from "../engine/molecules";
 import { Color3, DynamicTexture, StandardMaterial } from "@babylonjs/core";
 import { drawEnergyGraph, drawPistonGraph, energyShares } from "./extraGraphs";
+import { drawTimingGraph } from "./timingGraph";
 import { crossed } from "../core/audio";
 import { cycleSeconds, speedControls } from "./common";
 import { drawCycleGraph } from "./graph";
@@ -24,7 +25,8 @@ export const single: Model = {
     { id: "throttle", label: "가속 페달 (스로틀 열림)", min: 10, max: 100, step: 1, value: 60, unit: " %", hint: "스로틀 밸브를 열수록 공기를 많이 들이마셔 연료도 많이 넣고, 폭발 압력과 힘(토크)이 커진다" },
     { id: "adv", label: "점화 시기 (상사점 전)", min: 0, max: 45, step: 1, value: 20, unit: "°", hint: "불이 다 번지는 데 시간이 걸려 상사점보다 조금 일찍 불을 붙인다. 너무 이르면 압축 중에 압력이 올라 손해이고 노킹이 생기며, 너무 늦으면 압력이 덜 오른다" },
     ...speedControls(22),
-    { id: "graph", type: "select", label: "그래프", value: "pv", options: [["pv", "압력-부피 (P-V) 선도"], ["pt", "크랭크 각에 따른 압력"], ["piston", "피스톤 위치 · 속도"], ["energy", "연료 에너지가 가는 곳"]] },
+    { id: "afr", label: "공기 : 연료 (공연비)", min: 10, max: 21, step: 0.1, value: 14.7, fmt: (v) => `${v.toFixed(1)} : 1 ${v < 13.8 ? "(진함)" : v > 15.6 ? "(묽음)" : "(이론 공연비)"}`, hint: "공기 14.7 g 에 연료 1 g 이 남김없이 타는 비율. 진하면 산소가 모자라 일부 연료가 타지 않고 검은 연기가 나고, 묽으면 느리게 타다가 너무 묽으면 불이 붙지 않는다(실화)" },
+    { id: "graph", type: "select", label: "그래프", value: "pv", options: [["pv", "압력-부피 (P-V) 선도"], ["pt", "크랭크 각에 따른 압력"], ["timing", "밸브 타이밍 · 점화"], ["piston", "피스톤 위치 · 속도"], ["energy", "연료 에너지가 가는 곳"]] },
     { id: "showMol", type: "check", label: "실린더 속 알갱이 (공기 · 연료 · CO₂ · H₂O)", value: true },
     { id: "showForce", type: "check", label: "힘 화살표 (가스 압력 · 로드 · 크랭크)", value: true },
     { type: "button", label: "▶▮ 다음 행정까지 움직이고 멈추기", action: "step" },
@@ -44,6 +46,13 @@ export const single: Model = {
     <span class="eq">2 C₈H₁₈ + 25 O₂ → 16 CO₂ + 18 H₂O + 열<small>휘발유(옥테인)가 산소와 만나 타는 반응 — 공기 14.7 g 에 연료 1 g 이 알맞은 비율이다</small></span>
     <h3>힘이 전해지는 길</h3>
     <p>가스 압력 p 가 피스톤 머리(넓이 A)를 <b>F = p·A</b> 로 민다(주황). 이 힘은 커넥팅 로드를 따라(노랑) 크랭크 핀에 전해지고, 그 가운데 크랭크 반지름에 수직인 성분(초록)만이 크랭크축을 돌리는 토크가 된다. 그래서 상사점 바로 위에서는 압력이 가장 커도 토크가 거의 0 이고, 크랭크가 조금 돈 뒤에 토크가 커진다 — 점화 시기를 그에 맞춰 조절하는 까닭이다.</p>
+    <h3>공연비 · 노킹</h3>
+    <ul>
+      <li><b>이론 공연비 14.7 : 1</b>: 연료가 공기 속 산소와 남김없이 반응하는 비율. 삼원 촉매도 이 비율에서 가장 잘 일한다.</li>
+      <li><b>진하면</b>(연료가 많음): 산소가 모자라 일부 연료가 타지 않고 일산화 탄소·그을음이 생겨 꼬리관에서 <b>검은 연기</b>가 난다. 불꽃은 조금 빠르고 노킹은 줄지만 연비가 나쁘다.</li>
+      <li><b>묽으면</b>(공기가 많음): 불꽃이 느리게 퍼져 압력이 덜 오르고, 약 19.5 : 1 보다 묽으면 불꽃이 아예 번지지 못한다(<b>실화</b> — 폭발이 없음).</li>
+      <li><b>노킹</b>: 불꽃 앞면이 도착하기 전에 끝쪽에 남은 혼합기가 높은 압력·온도로 스스로 폭발하는 것. 빨간 섬광과 '딱' 소리로 보였다. 압력 파동이 피스톤을 두드려 엔진이 상한다.</li>
+    </ul>
     <h3>P-V 선도와 일</h3>
     <p>기체가 피스톤에 한 일은 W = ∮ p dV, 곧 P-V 선도의 고리 넓이이다. 폭발 행정의 큰 고리(시계 방향)가 얻는 일, 흡입·배기의 작은 고리(반시계)는 공기를 들이고 내보내는 데 드는 일(펌프 손실)이다. 스로틀을 조금만 열면 흡기 압력이 낮아 펌프 손실이 커진다.</p>
     <span class="eq">η = 1 − 1 / r<sup>γ−1</sup> ≈ 1 − 1/10.5<sup>0.4</sup> ≈ 61 %<small>이상적인 오토 사이클의 열효율(압축비 r 이 클수록 높다). 실제로는 열손실·마찰·불완전 연소로 약 25 ~ 38 %</small></span>
@@ -112,6 +121,34 @@ export const single: Model = {
     info(camBoxB, "헤드 커버 (캠 커버)", "캠축과 밸브 기구를 덮어 오일이 튀어 나가지 않게 한다.");
     // ── 점화 플러그 · 기체 ──
     const plug = makeSparkPlug(ctx, 0, 0);
+    // 실린더 압력계: 연소실에 이어진 계기
+    const gaugeT = new DynamicTexture("pGauge", { width: 256, height: 256 }, scene, true); gaugeT.hasAlpha = true;
+    const gaugeM = new StandardMaterial("pGaugeMat", scene); gaugeM.emissiveTexture = gaugeT; gaugeM.opacityTexture = gaugeT; gaugeM.disableLighting = true; gaugeM.diffuseColor = Color3.Black(); gaugeM.backFaceCulling = false;
+    const gauge = MeshBuilder.CreatePlane("pressureGauge", { size: 6.4 }, scene); gauge.position.set(-11, D + 3.2, -1.2); gauge.material = gaugeM; gauge.metadata = { noShadow: true, noOcclude: true };
+    ctx.glow.addExcludedMesh(gauge);
+    pipe(scene, "gaugeTube", spline([V3(-8.2, D + 3.2, -0.6), V3(-6.4, D + 2.4, -0.3), V3(-4.6, D + 0.6, 0)], 6), 0.14, M.copper);
+    info(gauge, "실린더 압력계", "연소실 압력을 바늘로 보인다. 흡입 때 대기압보다 조금 낮다가(부압), 압축하면 15 ~ 20 bar, 폭발 직후 30 ~ 60 bar 까지 치솟는다.");
+    let gaugeP = -1;
+    const drawGauge = (p: number) => {
+      const g = gaugeT.getContext() as unknown as CanvasRenderingContext2D, c = 128, r = 112, A = (v: number) => Math.PI * 0.75 + (Math.min(v, 60) / 60) * Math.PI * 1.5;
+      g.clearRect(0, 0, 256, 256);
+      g.fillStyle = "rgba(6,30,52,.92)"; g.beginPath(); g.arc(c, c, r + 10, 0, TAU); g.fill();
+      g.lineWidth = 9; g.strokeStyle = "#1c4a6e"; g.beginPath(); g.arc(c, c, r - 8, A(0), A(60)); g.stroke();
+      g.strokeStyle = "#ff6b3a"; g.beginPath(); g.arc(c, c, r - 8, A(40), A(60)); g.stroke();
+      g.fillStyle = "#cfe8ff"; g.font = "bold 20px sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+      for (const t of [0, 20, 40, 60]) { const a = A(t); g.fillText(String(t), c + (r - 34) * Math.cos(a), c + (r - 34) * Math.sin(a)); }
+      const a = A(p); g.strokeStyle = "#ffd23f"; g.lineWidth = 6; g.beginPath(); g.moveTo(c, c); g.lineTo(c + (r - 14) * Math.cos(a), c + (r - 14) * Math.sin(a)); g.stroke();
+      g.fillStyle = "#ffd23f"; g.beginPath(); g.arc(c, c, 9, 0, TAU); g.fill();
+      g.fillStyle = "#e6f6ff"; g.font = "bold 30px sans-serif"; g.fillText(`${p.toFixed(1)}`, c, c + 46); g.font = "18px sans-serif"; g.fillText("bar", c, c + 74);
+      gaugeT.update();
+    };
+    // 노킹: 끝쪽 혼합기가 스스로 폭발하는 빨간 섬광
+    const knockM = new StandardMaterial("knockMat", scene); knockM.disableLighting = true; knockM.diffuseColor = Color3.Black(); knockM.emissiveColor = Color3.FromHexString("#ff2a2a"); knockM.alpha = 0.8;
+    const knockSp = MeshBuilder.CreateSphere("knockSpot", { diameter: 1.3, segments: 10 }, scene); knockSp.material = knockM; knockSp.isPickable = false; knockSp.metadata = { noShadow: true, noOcclude: true };
+    for (const [x, z] of [[-3.4, -1.4], [3.3, 1.6], [-2.6, 2.4], [2.8, -2.2]]) knockSp.thinInstanceAdd(Matrix.Translation(x, 0, z));
+    knockSp.setEnabled(false);
+    const tKnock = ctx.label("노킹! 끝쪽 혼합기가 스스로 폭발", V3(0, D + 2.2, -GEO.bore / 2 - 0.8), { cls: "hot", maxDist: 120 }); tKnock.hidden = true;
+    let knockT = 0;
     const gas = makeGas(ctx, 0);
     const aP = makeArrow(ctx, "fGas", "#ff8a3d", 0.6), aRod = makeArrow(ctx, "fRod", "#ffd23f", 0.45), aTq = makeArrow(ctx, "fTq", "#5dff8a", 0.45);
     const tF = ctx.label("", V3(0, 0, 0), { cls: "hot", maxDist: 120 });
@@ -255,10 +292,10 @@ export const single: Model = {
     const helpers = [gas.gas, gas.flame, inPort.flow.mesh, exPort.flow.mesh, spray.mesh, mol.mesh, dial, needle, pulse.mesh, ...coolF.map((f) => f.mesh), aP.node, aRod.node, aTq.node, tailF.mesh, puff.mesh];
     const forceVis = () => !st.pure && !!ctx.val("showForce");
     const recompute = () => {
-      const k = `${ctx.num("rpm")}|${ctx.num("throttle")}|${ctx.num("adv")}`;
+      const k = `${ctx.num("rpm")}|${ctx.num("throttle")}|${ctx.num("adv")}|${ctx.num("afr")}`;
       if (k === st.key && st.cyc) return st.cyc;
       st.key = k;
-      st.cyc = computeCycle({ rpm: ctx.num("rpm"), throttle: ctx.num("throttle") / 100, advance: ctx.num("adv") });
+      st.cyc = computeCycle({ rpm: ctx.num("rpm"), throttle: ctx.num("throttle") / 100, advance: ctx.num("adv"), afr: ctx.num("afr") });
       return st.cyc;
     };
     const at = (arr: Float32Array, phi: number) => { const i = Math.floor(phi), j = (i + 1) % 720, u = phi - i; return lerp(arr[i % 720], arr[j], u); };
@@ -269,6 +306,8 @@ export const single: Model = {
       graphNote: "",
       cams: {
         front: { label: "앞에서 (단면)", target: [0, 13, 0], alpha: -Math.PI / 2, beta: 1.5, radius: 96 },
+        plug: { label: "점화 플러그 가까이", target: [0, D + 1.5, 0], alpha: -Math.PI / 2 - 0.2, beta: 1.5, radius: 9 },
+        gauge: { label: "압력계", target: [-9, D + 2.6, -1], alpha: -Math.PI / 2 - 0.12, beta: 1.45, radius: 22 },
         chamber: { label: "연소실 가까이", target: [0, D - 1, 0], alpha: -Math.PI / 2 - 0.12, beta: 1.42, radius: 30 },
         valves: { label: "밸브 · 캠", target: [0, D + 8, 0], alpha: -Math.PI / 2 - 0.3, beta: 1.3, radius: 36 },
         crank: { label: "크랭크 · 로드", target: [0, 2, 0], alpha: -Math.PI / 2 + 0.45, beta: 1.32, radius: 40 },
@@ -296,7 +335,8 @@ export const single: Model = {
         }
         const phi = st.phi, th = phi % 360;
         if (st.prev >= 0 && st.prev !== phi) {
-          if (crossed(st.prev, phi, 368, 720)) ctx.audio.fire("4t", clamp(cyc.pmax / 50, 0.2, 1) * (0.45 + 0.55 * ctx.num("throttle") / 100), 0);
+          if (crossed(st.prev, phi, 368, 720) && !cyc.misfire) ctx.audio.fire("4t", clamp(cyc.pmax / 50, 0.2, 1) * (0.45 + 0.55 * ctx.num("throttle") / 100), 0);
+          if (cyc.knock && crossed(st.prev, phi, 382, 720)) { knockT = 1; ctx.audio.tick(1.0); }
           for (const a of [(VALVE.in.open + VALVE.in.dur) % 720, (VALVE.ex.open + VALVE.ex.dur) % 720]) if (crossed(st.prev, phi, a, 720)) ctx.audio.tick(0.4);
           if (crossed(st.prev, phi, VALVE.ex.open, 720)) blowT = 1;
         }
@@ -328,11 +368,18 @@ export const single: Model = {
         exGlassM.emissiveColor.set(0.55 * exHeat + 0.6 * blowT, 0.22 * exHeat + 0.25 * blowT, 0.05 * exHeat);
         if (!st.pure) {
           tailF.density = clamp(le * 1.5 + 0.1, 0, 1); tailF.update(dt, 0.05 + 0.45 * le * (9 / sec) + 0.4 * blowT);
-          puff.density = clamp(le + 0.15, 0.15, 1); puff.update(dt, 0.12 + 0.25 * le);
+          puff.density = clamp((le + 0.15) * (cyc.afr < 13.5 ? 1.6 : 1), 0.15, 1); puff.update(dt, 0.12 + 0.25 * le);
+          puff.setColor(cyc.afr < 13.5 ? "#2a2c30" : cyc.misfire ? "#e8ecef" : "#cfd6dc");
         }
         thr.rotation.z = -0.5 + (ctx.num("throttle") / 100) * (Math.PI / 2 - 0.15);
         beltTeeth.update(dt, -((4 * Math.PI) / sec) * 2.4 / beltLen);
         tStroke.set(`${STROKE_NAMES[strokeOf(phi)]} 행정`);
+        // 압력계 · 노킹 섬광
+        { const pg = at(cyc.p, phi); if (Math.abs(pg - gaugeP) > 0.05) { gaugeP = pg; drawGauge(pg); } }
+        knockT = Math.max(0, knockT - dtReal * 2.2);
+        knockSp.setEnabled(!st.pure && knockT > 0); knockSp.position.y = D + 0.3; knockSp.scaling.setAll(0.4 + knockT); knockM.alpha = 0.85 * knockT;
+        tKnock.hidden = st.pure || knockT <= 0;
+        gauge.setEnabled(!st.pure);
         if (!st.pure) {
           // 실린더 속 알갱이
           const molOn = !!ctx.val("showMol"); mol.mesh.setEnabled(molOn);
@@ -379,7 +426,8 @@ export const single: Model = {
           ["실린더 압력", `${p.toFixed(1)} bar`, p > 30 ? "hot" : ""],
           ["기체 온도", `${(T - 273).toFixed(0)} °C`, T > 1200 ? "hot" : ""],
           ["최고 압력 (상사점 뒤)", `${cyc.pmax.toFixed(0)} bar (${(cyc.phiPmax - 360).toFixed(0)}°)`, cyc.knock ? "bad" : ""],
-          ["노킹", cyc.knock ? "위험 — 점화가 너무 이르다" : "없음", cyc.knock ? "bad" : "good"],
+          ["노킹", cyc.knock ? "일어남 — 점화를 늦추거나 공연비를 조금 진하게" : "없음", cyc.knock ? "bad" : "good"],
+          ["공연비 · 연소", cyc.misfire ? `${cyc.afr.toFixed(1)} : 1 — 너무 묽어 실화 (폭발 없음)` : cyc.afr < 13.5 ? `${cyc.afr.toFixed(1)} : 1 — 진함: 연료 ${Math.round((1 - cyc.afr / 14.7) * 100)} % 가 못 타 검은 연기` : cyc.afr > 15.6 ? `${cyc.afr.toFixed(1)} : 1 — 묽음: 느리게 탐 (연소 ${cyc.burnDur.toFixed(0)}°)` : `${cyc.afr.toFixed(1)} : 1 — 이론 공연비`, cyc.misfire ? "bad" : cyc.afr < 13.5 || cyc.afr > 15.6 ? "warn" : "good"],
           ["도시 열효율 (일 ÷ 연료 열)", `${(cyc.eta * 100).toFixed(0)} %`, "good"],
           ["연료 열 → 축 일 · 배기 · 냉각", (() => { const e = energyShares(cyc, rpm); return `${(e.work * 100).toFixed(0)} · ${(e.exhaust * 100).toFixed(0)} · ${(e.cooling * 100).toFixed(0)} %`; })()],
           ["한 사이클의 일 (P-V 고리 넓이)", `${cyc.W.toFixed(0)} J`],
@@ -391,6 +439,7 @@ export const single: Model = {
       draw(g, w, h) {
         const cyc = recompute(), mode = String(ctx.val("graph"));
         if (mode === "piston") drawPistonGraph(g, w, h, st.phi, ctx.num("rpm"));
+        else if (mode === "timing") drawTimingGraph(g, w, h, st.phi, 0, cyc.spark);
         else if (mode === "energy") drawEnergyGraph(g, w, h, cyc, ctx.num("rpm"));
         else drawCycleGraph(g, w, h, cyc, st.phi, mode);
       },
