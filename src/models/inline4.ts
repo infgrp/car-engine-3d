@@ -146,7 +146,7 @@ export const inline4: Model = {
     info(dipH, "오일 게이지", "노란 손잡이를 당겨 오일 양을 확인한다.");
 
     /* ── 흡기: 서지 탱크 · 러너 · 스로틀 · 연료 레일 · 인젝터 ── */
-    const ports: { inF: Flow; exF: Flow }[] = [];
+    const ports: { inF: Flow; exF: Flow; inPath: Vector3[]; exPath: Vector3[] }[] = [];
     const sprays: Flow[] = [];
     const portM = M.mat("portGlass", { color: "#cfe8ff", alpha: 0.22, spec: 0.8 }), exM = M.mat("exGlass", { color: "#e8c8b0", alpha: 0.24, spec: 0.8 });
     for (const u of units) {
@@ -154,7 +154,7 @@ export const inline4: Model = {
       const ip = makePort(ctx, "inPort", [V3(-18.5, D + 11.5, z), V3(-15.5, D + 7.6, z), V3(-11, D + 5.4, z), V3(-7.6, D + 4.0, z), V3(-4.6, D + 3.1, z), V3(s.x - 0.1, s.y + 1.2, z), V3(s.x + 0.1, s.y - 0.4, z)], 1.25, portM, { color: "#7fd8ff", count: 26 });
       const ep = makePort(ctx, "exPort", [V3(e.x + 0.1, e.y - 0.4, z), V3(e.x - 0.1, e.y + 1.2, z), V3(4.6, D + 3.0, z), V3(7.6, D + 3.6, z), V3(10.4, D + 2.6, z)], 1.2, exM, { color: "#c9a27a", count: 18 });
       intakeParts.push(ip.mesh); helpers.push(ip.flow.mesh, ep.flow.mesh);
-      ports.push({ inF: ip.flow, exF: ep.flow });
+      ports.push({ inF: ip.flow, exF: ep.flow, inPath: ip.path, exPath: ep.path });
       const a = V3(-12.6, D + 8.4, z), b = V3(-9.6, D + 5.6, z), dir = b.subtract(a), len = dir.length();
       const inj = MeshBuilder.CreateCylinder("injector", { height: len, diameterTop: 1.2, diameterBottom: 0.6, tessellation: 16 }, scene);
       inj.position.copyFrom(a.add(b).scale(0.5)); inj.rotationQuaternion = Quaternion.FromUnitVectorsToRef(new Vector3(0, -1, 0), dir.normalize(), new Quaternion()); inj.material = M.mat("injMat", { color: "#2f3d4a", spec: 0.4 });
@@ -338,7 +338,17 @@ export const inline4: Model = {
     const radiator = buildRadiator(ctx, D, L0, V3(-9, D + 3, L0 - 16), V3(-6.5, 5.5, L0 - 1.8));
     const fdial = buildFiringDial(ctx, V3(-2, D + 22.6, 0), Math.PI / 2);
     buildBearings(ctx, units.map((u) => u.pr.rod), [-2, -1, 0, 1, 2].map((k) => k * P));
-    const mols = units.map((u) => { const m = makeMolecules(scene, 0, u.z, 110); ctx.glow.addExcludedMesh(m.mesh); return m; });
+    const mols = units.map((u) => {
+      // 흡기 밸브 2 개 · 배기 밸브 2 개 가운데 알갱이 반씩 (앞뒤 밸브 틈을 번갈아 지나게)
+      const vi = u.vs[0], vi2 = u.vs[1], ve = u.vs[2], ve2 = u.vs[3];
+      let flipI = false, flipE = false;
+      const m = makeMolecules(scene, 0, u.z, 110, {
+        inPath: ports[u.i].inPath, exPath: ports[u.i].exPath,
+        inGap: () => { flipI = !flipI; const v = flipI ? vi : vi2; return v.seat.subtract(v.dir.scale(v.lift() * 0.6 + 0.35)); },
+        exGap: () => { flipE = !flipE; const v = flipE ? ve : ve2; return v.seat.subtract(v.dir.scale(v.lift() * 0.6 + 0.35)); },
+      });
+      ctx.glow.addExcludedMesh(m.mesh); return m;
+    });
     helpers.push(fdial.mesh, ...mols.map((m) => m.mesh));
     ctx.label("터보차저", V3(18.4, D - 12.4, -3.5), { cls: "hot", ...MD });
     ctx.label("인터쿨러", V3(2, -13.2, L0 - 14), { cls: "cool", ...MD });

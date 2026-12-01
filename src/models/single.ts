@@ -1,5 +1,5 @@
 /* 4행정 원리 — 실린더 하나를 앞에서 잘라 본 모형 */
-import { Matrix, Mesh, MeshBuilder, Quaternion, TransformNode, Vector3 } from "@babylonjs/core";
+import { Matrix, Mesh, MeshBuilder, PointLight, Quaternion, TransformNode, Vector3 } from "@babylonjs/core";
 import { addShell, extrudeY, info, pipe, slabWithBores, spline } from "../core/geom";
 import type { Ctx, Model, ModelApi } from "../core/types";
 import { V3, clamp, lerp, rad, wrap } from "../core/util";
@@ -47,6 +47,12 @@ export const single: Model = {
     <h3>P-V 선도와 일</h3>
     <p>기체가 피스톤에 한 일은 W = ∮ p dV, 곧 P-V 선도의 고리 넓이이다. 폭발 행정의 큰 고리(시계 방향)가 얻는 일, 흡입·배기의 작은 고리(반시계)는 공기를 들이고 내보내는 데 드는 일(펌프 손실)이다. 스로틀을 조금만 열면 흡기 압력이 낮아 펌프 손실이 커진다.</p>
     <span class="eq">η = 1 − 1 / r<sup>γ−1</sup> ≈ 1 − 1/10.5<sup>0.4</sup> ≈ 61 %<small>이상적인 오토 사이클의 열효율(압축비 r 이 클수록 높다). 실제로는 열손실·마찰·불완전 연소로 약 25 ~ 38 %</small></span>
+    <h3>가스 교환 — 들어오고 나가는 길</h3>
+    <ul>
+      <li><b>흡입</b>: 피스톤이 내려가 늘어난 부피만큼 새 혼합기가 흡기 통로 → 열린 흡기 밸브의 틈(파랗게 빛남)으로 빨려 들어온다.</li>
+      <li><b>배기</b>: 하사점 조금 전 배기 밸브가 열리면(주황으로 빛남) 아직 압력이 높은 탄 가스가 압력 차로 확 빠져나간다(<b>블로다운</b> — 절반 가까이). 나머지는 올라오는 피스톤이 밀어낸다. 탄 가스는 배기 통로 → 촉매 → 소음기 → 꼬리관으로 나간다.</li>
+      <li><b>잔류 가스</b>: 연소실 틈에 남은 탄 가스 일부(회색 알갱이)는 빠지지 못하고 다음 혼합기와 섞인다.</li>
+    </ul>
     <h3>밸브 타이밍</h3>
     <p>흡기 밸브는 상사점 8° 전에 열려 하사점 48° 뒤에 닫히고, 배기 밸브는 하사점 48° 전에 열려 상사점 8° 뒤에 닫힌다. 기체의 관성을 이용해 더 많이 들이고 더 잘 내보내기 위해서이다. 상사점 근처에서 두 밸브가 함께 열린 때를 <b>밸브 겹침</b>이라 한다.</p>
     <p class="note">노킹: 점화가 너무 이르거나 압축이 지나치면 불꽃이 닿기 전에 남은 혼합기가 스스로 폭발해 '딱딱' 소리와 함께 엔진을 상하게 한다.</p>`,
@@ -107,8 +113,6 @@ export const single: Model = {
     // ── 점화 플러그 · 기체 ──
     const plug = makeSparkPlug(ctx, 0, 0);
     const gas = makeGas(ctx, 0);
-    const mol = makeMolecules(scene);
-    ctx.glow.addExcludedMesh(mol.mesh);
     const aP = makeArrow(ctx, "fGas", "#ff8a3d", 0.6), aRod = makeArrow(ctx, "fRod", "#ffd23f", 0.45), aTq = makeArrow(ctx, "fTq", "#5dff8a", 0.45);
     const tF = ctx.label("", V3(0, 0, 0), { cls: "hot", maxDist: 120 });
     // 베어링 셸 · 밸브 시트 · 밸브 가이드
@@ -168,7 +172,30 @@ export const single: Model = {
     const inPts = [V3(-19, D + 15, 0), V3(-16.5, D + 10, 0), V3(-12, D + 5.6, 0), V3(-7.6, D + 4.0, 0), V3(-4.6, D + 3.1, 0), V3(sIn.x - 0.1, sIn.y + 1.2, 0), V3(sIn.x + 0.1, sIn.y - 0.4, 0)];
     const exPts = [V3(sEx.x + 0.1, sEx.y - 0.4, 0), V3(sEx.x - 0.1, sEx.y + 1.2, 0), V3(4.6, D + 3.0, 0), V3(7.6, D + 3.6, 0), V3(11.5, D + 2.6, 0), V3(14.5, D - 2, 0), V3(15.5, D - 12, 0)];
     const inPort = makePort(ctx, "intakePort", inPts, 1.3, portM, { color: "#7fd8ff", count: 46 });
-    const exPort = makePort(ctx, "exhaustPort", exPts, 1.3, M.mat("exGlass", { color: "#e8c8b0", alpha: 0.22, spec: 0.8 }), { color: "#c9a27a", count: 46 });
+    const exGlassM = M.mat("exGlass", { color: "#e8c8b0", alpha: 0.24, spec: 0.8, unique: true });
+    const exPort = makePort(ctx, "exhaustPort", exPts, 1.3, exGlassM, { color: "#ff9a4a", count: 80, size: 0.38 });
+    // 실린더 속 알갱이: 흡기 통로 → 흡기 밸브 틈 → 실린더 → 배기 밸브 틈 → 배기 통로 (가스 교환)
+    const mol = makeMolecules(scene, 0, 0, 240, {
+      inPath: inPort.path, exPath: exPort.path.slice(0, Math.floor(exPort.path.length * 0.8)),
+      inGap: () => vIn.seat.subtract(vIn.dir.scale(vIn.lift() * 0.6 + 0.35)),
+      exGap: () => vEx.seat.subtract(vEx.dir.scale(vEx.lift() * 0.6 + 0.35)),
+    });
+    ctx.glow.addExcludedMesh(mol.mesh);
+    // 블로다운 섬광 · 소음기 · 꼬리관 배기
+    const blowLight = new PointLight("blowdown", V3(sEx.x + 2.5, sEx.y + 1.6, -1), scene); blowLight.diffuse = Color3.FromHexString("#ff8a3d"); blowLight.range = 16; blowLight.intensity = 0;
+    const muffler = MeshBuilder.CreateCylinder("muffler", { height: 8, diameter: 4.6, tessellation: 32 }, scene); muffler.rotation.z = Math.PI / 2; muffler.position.set(21, D - 29, 0); muffler.material = M.mat("mufflerMat", { color: "#8f979e", metal: true });
+    pipe(scene, "mufflerIn", spline([V3(15.5, D - 26, 0), V3(15.5, D - 28, 0), V3(17, D - 29, 0)], 6), 1.1, M.darkSteel);
+    pipe(scene, "tailPipe", [V3(25, D - 29, 0), V3(30, D - 29, 0)], 0.8, M.darkSteel);
+    info(muffler, "소음기 (머플러)", "속의 여러 칸막이와 구멍 뚫린 관을 지나며 배기 압력파가 서로 부딪쳐 약해진다. 폭발할 때마다 '펑' 하던 소리가 '부웅' 하는 낮은 소리로 바뀐다.");
+    const tailPath = [V3(15.5, D - 12, 0), V3(15.5, D - 20, 0), V3(15.5, D - 27, 0), V3(17.5, D - 29, 0), V3(30, D - 29, 0)];
+    const tailF = new Flow(scene, "tailFlow", tailPath, { count: 50, size: 0.36, color: "#ffb070", spread: 0.8 });
+    const puff = new Flow(scene, "tailPuff", [V3(30, D - 29, 0), V3(36, D - 27.5, 0), V3(42, D - 24, 1)], { count: 26, size: 1.0, color: "#cfd6dc", spread: 1.6, alpha: 0.35 });
+    // 밸브 열림 표시
+    const vInM = M.mat("valveIn", {}), vExM = M.mat("valveEx", {});
+    const tIn = ctx.label("", vIn.seat.add(V3(-0.6, 1.2, -1.2)), { cls: "cool", maxDist: 120 }), tEx = ctx.label("", vEx.seat.add(V3(0.6, 1.2, -1.2)), { cls: "hot", maxDist: 120 });
+    const tOverlap = ctx.label("밸브 겹침 — 두 밸브가 함께 열림", V3(0, D + 3.2, -GEO.bore / 2 - 0.8), { cls: "val", maxDist: 120 });
+    const tBlow = ctx.label("블로다운: 배기 밸브가 열리자 탄 가스가 확 빠져나감", V3(sEx.x + 3.5, sEx.y + 3, -1.3), { cls: "hot", maxDist: 120 });
+    let blowT = 0;
     info(inPort.mesh, "흡기 통로 · 흡기관", "공기 거르개와 스로틀을 지난 공기가 흡기 밸브로 가는 길. 여기에 연료 분사기가 연료를 뿜어 공기와 섞는다.");
     info(exPort.mesh, "배기 통로 · 배기관", "다 탄 가스가 배기 밸브를 지나 촉매 변환기와 머플러로 나가는 길.");
     const thr = new TransformNode("throttle", scene); thr.position.copyFrom(V3(-17.8, D + 12.3, 0));
@@ -209,8 +236,7 @@ export const single: Model = {
     ctx.label("피스톤", V3(0, 0, -R), { node: pr.piston, cls: "val", ...MD });
     ctx.label("커넥팅 로드", V3(0, 7, -1), { node: pr.rod, ...MD });
     ctx.label("크랭크축", V3(0, -3.2, -5), MD);
-    ctx.label("흡기 밸브", vIn.seat.add(V3(-0.6, 1.2, -1.2)), { cls: "cool", ...MD });
-    ctx.label("배기 밸브", vEx.seat.add(V3(0.6, 1.2, -1.2)), { cls: "hot", ...MD });
+    ctx.label("소음기", V3(21, D - 26.4, -2.4), MD);
     ctx.label("흡기 캠축", vIn.camCenter.add(V3(0, 2.4, -1)), MD);
     ctx.label("배기 캠축", vEx.camCenter.add(V3(0, 2.4, -1)), MD);
     ctx.label("점화 플러그", V3(0.6, D + 7.6, -1), MD);
@@ -226,7 +252,7 @@ export const single: Model = {
 
     // ── 상태 ──
     const st = { phi: 330, hold: false, target: -1, cyc: null as Cycle | null, key: "", pure: false, prev: -1 };
-    const helpers = [gas.gas, gas.flame, inPort.flow.mesh, exPort.flow.mesh, spray.mesh, mol.mesh, dial, needle, pulse.mesh, ...coolF.map((f) => f.mesh), aP.node, aRod.node, aTq.node];
+    const helpers = [gas.gas, gas.flame, inPort.flow.mesh, exPort.flow.mesh, spray.mesh, mol.mesh, dial, needle, pulse.mesh, ...coolF.map((f) => f.mesh), aP.node, aRod.node, aTq.node, tailF.mesh, puff.mesh];
     const forceVis = () => !st.pure && !!ctx.val("showForce");
     const recompute = () => {
       const k = `${ctx.num("rpm")}|${ctx.num("throttle")}|${ctx.num("adv")}`;
@@ -256,8 +282,8 @@ export const single: Model = {
         if (a === "run") { st.hold = false; st.target = -1; }
       },
       stroke: () => strokeOf(st.phi),
-      setPure(on) { st.pure = on; for (const m of helpers) m.setEnabled(!on); tF.hidden = on; },
-      update(dt) {
+      setPure(on) { st.pure = on; for (const m of helpers) m.setEnabled(!on); tF.hidden = on; tOverlap.hidden = tBlow.hidden = on; },
+      update(dt, dtReal) {
         const cyc = recompute();
         const sec = cycleSeconds(ctx);
         if (!st.hold) {
@@ -272,6 +298,7 @@ export const single: Model = {
         if (st.prev >= 0 && st.prev !== phi) {
           if (crossed(st.prev, phi, 368, 720)) ctx.audio.fire("4t", clamp(cyc.pmax / 50, 0.2, 1) * (0.45 + 0.55 * ctx.num("throttle") / 100), 0);
           for (const a of [(VALVE.in.open + VALVE.in.dur) % 720, (VALVE.ex.open + VALVE.ex.dur) % 720]) if (crossed(st.prev, phi, a, 720)) ctx.audio.tick(0.4);
+          if (crossed(st.prev, phi, VALVE.ex.open, 720)) blowT = 1;
         }
         st.prev = phi;
         crank.set(th); pr.set(th);
@@ -287,6 +314,22 @@ export const single: Model = {
         inPort.flow.density = clamp(li * 1.3, 0, 1); inPort.flow.update(dt, 0.02 + 0.5 * li * (pv / 1.0) * (9 / sec));
         exPort.flow.density = clamp(le * 1.3, 0, 1); exPort.flow.update(dt, 0.02 + 0.5 * le * (pv / 1.0) * (9 / sec) + (phi > 480 && phi < 560 ? 0.3 * (9 / sec) : 0));
         const injOn = phi > 590 && phi < 690; spray.density = injOn ? 1 : 0; spray.update(dt, 1.4);
+        // 밸브: 열린 만큼 빛나고 이름표에 열림 양
+        const lmmI = vIn.lift() * 10, lmmE = vEx.lift() * 10;
+        vInM.emissiveColor.set(0.08 * li, 0.3 * li, 0.85 * li); vExM.emissiveColor.set(0.95 * le, 0.42 * le, 0.08 * le);
+        tIn.set(lmmI > 0.1 ? `흡기 밸브 열림 ${lmmI.toFixed(1)} mm` : "흡기 밸브 닫힘"); tEx.set(lmmE > 0.1 ? `배기 밸브 열림 ${lmmE.toFixed(1)} mm` : "배기 밸브 닫힘");
+        tIn.el.className = "tag " + (lmmI > 0.1 ? "cool" : ""); tEx.el.className = "tag " + (lmmE > 0.1 ? "hot" : "");
+        tOverlap.hidden = st.pure || !(lmmI > 0.1 && lmmE > 0.1);
+        // 배기: 블로다운 섬광 · 배기 통로가 뜨거운 가스로 빛남 · 꼬리관 연기
+        blowT = Math.max(0, blowT - dtReal * 1.6);
+        blowLight.intensity = st.pure ? 0 : 3.5 * blowT;
+        tBlow.hidden = st.pure || !(phi > VALVE.ex.open && phi < VALVE.ex.open + 50);
+        const exHeat = le * clamp((T - 500) / 900, 0.25, 1);
+        exGlassM.emissiveColor.set(0.55 * exHeat + 0.6 * blowT, 0.22 * exHeat + 0.25 * blowT, 0.05 * exHeat);
+        if (!st.pure) {
+          tailF.density = clamp(le * 1.5 + 0.1, 0, 1); tailF.update(dt, 0.05 + 0.45 * le * (9 / sec) + 0.4 * blowT);
+          puff.density = clamp(le + 0.15, 0.15, 1); puff.update(dt, 0.12 + 0.25 * le);
+        }
         thr.rotation.z = -0.5 + (ctx.num("throttle") / 100) * (Math.PI / 2 - 0.15);
         beltTeeth.update(dt, -((4 * Math.PI) / sec) * 2.4 / beltLen);
         tStroke.set(`${STROKE_NAMES[strokeOf(phi)]} 행정`);
