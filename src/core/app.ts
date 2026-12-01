@@ -2,6 +2,7 @@ import {
   ArcRotateCamera, Color3, Color4, DirectionalLight, Engine, GlowLayer, HemisphericLight, HighlightLayer, PointerEventTypes,
   SSAO2RenderingPipeline, Scene, ShadowGenerator, Vector3, type AbstractMesh, type Material, type StandardMaterial,
 } from "@babylonjs/core";
+import { EngineAudio } from "./audio";
 import { Labels } from "./labels";
 import { makeMaterials } from "./materials";
 import type { CamPreset, Ctx, Model, ModelApi, Value } from "./types";
@@ -22,6 +23,7 @@ export function startApp(models: Model[]) {
     return;
   }
   engine.setHardwareScalingLevel(1 / Math.min(window.devicePixelRatio || 1, 2));
+  const audio = new EngineAudio();
 
   const state = {
     model: null as Model | null, scene: null as Scene | null, api: null as ModelApi | null, ctx: null as Ctx | null,
@@ -63,7 +65,7 @@ export function startApp(models: Model[]) {
     const values: Record<string, Value> = {};
     for (const c of model.controls) if ("id" in c) values[c.id] = c.value;
     const ctx: Ctx = {
-      scene, engine, M: makeMaterials(scene), shells: [], values, labels: new Labels(scene, $("tags")), ...base,
+      scene, engine, M: makeMaterials(scene), shells: [], values, labels: new Labels(scene, $("tags")), audio, ...base,
       num: (k) => Number(values[k]), val: (k) => values[k], set: (k, v) => { values[k] = v; },
       label: (t, p, o) => ctx.labels.add(t, p, o),
     };
@@ -274,6 +276,15 @@ export function startApp(models: Model[]) {
     setTimeout(() => { engine.resize(); sizeGraph(); }, 60);
   }
   $("show-labels").addEventListener("click", toggleLabels);
+  const soundBtn = $("sound");
+  soundBtn.addEventListener("click", async () => {
+    const on = !audio.enabled;
+    soundBtn.setAttribute("aria-pressed", String(on));
+    soundBtn.textContent = on ? "🔊 엔진 소리 끄기" : "🔇 엔진 소리 켜기";
+    $("vol-wrap").hidden = !on;
+    await audio.enable(on);
+  });
+  $<HTMLInputElement>("vol").addEventListener("input", (e) => audio.setVolume(+(e.target as HTMLInputElement).value));
   $("pure").addEventListener("click", togglePure);
   $<HTMLInputElement>("show-quality").addEventListener("change", (e) => { state.quality = (e.target as HTMLInputElement).checked; applyQuality(); });
   $("pause").addEventListener("click", togglePause);

@@ -8,6 +8,7 @@ import { Flow, makeArrow, makeCrankshaft, makeGas, makePistonRod, makePort, make
 import { makeMolecules } from "../engine/molecules";
 import { Color3, DynamicTexture, StandardMaterial } from "@babylonjs/core";
 import { drawEnergyGraph, drawPistonGraph, energyShares } from "./extraGraphs";
+import { crossed } from "../core/audio";
 import { cycleSeconds, speedControls } from "./common";
 import { drawCycleGraph } from "./graph";
 
@@ -224,7 +225,7 @@ export const single: Model = {
     const tStroke = ctx.label("", V3(0, D + 1.6, -R - 0.6), { cls: "big", maxDist: 200 });
 
     // ── 상태 ──
-    const st = { phi: 330, hold: false, target: -1, cyc: null as Cycle | null, key: "", pure: false };
+    const st = { phi: 330, hold: false, target: -1, cyc: null as Cycle | null, key: "", pure: false, prev: -1 };
     const helpers = [gas.gas, gas.flame, inPort.flow.mesh, exPort.flow.mesh, spray.mesh, mol.mesh, dial, needle, pulse.mesh, ...coolF.map((f) => f.mesh), aP.node, aRod.node, aTq.node];
     const forceVis = () => !st.pure && !!ctx.val("showForce");
     const recompute = () => {
@@ -268,6 +269,11 @@ export const single: Model = {
           } else st.phi = wrap(st.phi + dphi, 720);
         }
         const phi = st.phi, th = phi % 360;
+        if (st.prev >= 0 && st.prev !== phi) {
+          if (crossed(st.prev, phi, 368, 720)) ctx.audio.fire("4t", clamp(cyc.pmax / 50, 0.2, 1) * (0.45 + 0.55 * ctx.num("throttle") / 100), 0);
+          for (const a of [(VALVE.in.open + VALVE.in.dur) % 720, (VALVE.ex.open + VALVE.ex.dur) % 720]) if (crossed(st.prev, phi, a, 720)) ctx.audio.tick(0.4);
+        }
+        st.prev = phi;
         crank.set(th); pr.set(th);
         vIn.update(phi); vEx.update(phi);
         for (const n of camPul) n.rotation.z = -rad(phi) / 2;

@@ -6,6 +6,7 @@ import type { Ctx, Model, ModelApi } from "../core/types";
 import { TAU, V3, clamp, lerp, rad, wrap } from "../core/util";
 import { GEO, STROKE_NAMES, computeCycle, fmep, strokeOf, volume, type Cycle } from "../engine/cycle";
 import { Flow, makeCrankshaft, makeGas, makePistonRod, makePort, makeSparkPlug, makeValve } from "../engine/parts";
+import { crossed } from "../core/audio";
 import { cycleSeconds, speedControls } from "./common";
 import { drawCycleGraph } from "./graph";
 import { beltLoop } from "./single";
@@ -388,7 +389,10 @@ export const inline4: Model = {
         const cyc = recompute();
         if (st.key !== lastKey) { lastKey = st.key; tqAvg = calcAvg(cyc); }
         const sec = cycleSeconds(ctx), k10 = 10 / sec;
+        const prevPhi = st.phi;
         st.phi = wrap(st.phi + (720 / sec) * dt, 720);
+        if (dt > 0) for (const u of units) if (crossed(wrap(prevPhi - OFF[u.i], 720), wrap(st.phi - OFF[u.i], 720), 368, 720))
+          ctx.audio.fire("4t", clamp(cyc.pmax / 50, 0.2, 1) * (0.45 + 0.55 * ctx.num("throttle") / 100), u.z / 22);
         const phi = st.phi;
         crank.set(phi % 360);
         for (const u of units) {

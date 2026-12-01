@@ -27,6 +27,8 @@
           <button type="button" data-m="closed" aria-pressed="false" title="겉면을 닫은 실제 겉모습">■ 겉모습</button>
         </div>
         <button type="button" id="show-labels" class="tb" aria-pressed="true" title="부품 이름표를 보이거나 숨긴다 (L)">🏷 부품 이름 숨기기</button>
+        <button type="button" id="sound" class="tb" aria-pressed="false" title="폭발 행정마다 폭발음을 낸다. 빠르게 돌리면 엔진 소리가 된다">🔇 엔진 소리 켜기</button>
+        <span class="speed" id="vol-wrap" hidden><label for="vol">음량</label><input id="vol" type="range" min="0" max="1.5" step="0.05" value="0.7"></span>
         <button type="button" id="pure" class="tb" aria-pressed="false" title="이름표·기체 색·흐름 알갱이·옆 판을 모두 감추고 엔진이 움직이는 모습만 본다 (P)">🎬 작동만 보기</button>
         <label class="sw" title="그림자 (느린 컴퓨터에서는 끄세요)"><input type="checkbox" id="show-quality" checked> 그림자</label>
         <span class="speed"><label for="speed">시간</label><input id="speed" type="range" min="0.25" max="4" step="0.25" value="1"><output id="speed-out">×1</output></span>

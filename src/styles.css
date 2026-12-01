@@ -137,3 +137,5 @@ table.mini th { color: var(--muted); font-weight: 600; }
 body.pure .layout { grid-template-columns: minmax(0, 1fr); }
 body.pure .panel, body.pure .cam-bar, body.pure .hint { display: none; }
 .tb[aria-pressed="true"] { background: linear-gradient(135deg, #8fe3ff, #4fb8ff); color: #04233a; font-weight: 700; }
+
+[hidden] { display: none !important; }

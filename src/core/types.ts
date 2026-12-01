@@ -1,4 +1,5 @@
 import type { ArcRotateCamera, DirectionalLight, Engine, GlowLayer, HemisphericLight, HighlightLayer, Material, Mesh, Scene, ShadowGenerator } from "@babylonjs/core";
+import type { EngineAudio } from "./audio";
 import type { Label, LabelOpts, Labels } from "./labels";
 import type { Mats } from "./materials";
 import type { Vector3 } from "@babylonjs/core";
@@ -27,6 +28,8 @@ export interface Ctx {
   shells: Shell[];
   values: Record<string, Value>;
   labels: Labels;
+  /** 엔진 소리 (폭발음) */
+  audio: EngineAudio;
   num(id: string): number;
   val(id: string): Value;
   set(id: string, v: Value): void;
