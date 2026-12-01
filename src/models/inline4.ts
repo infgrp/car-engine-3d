@@ -5,7 +5,7 @@ import { addShell, extrudeY, extrudeZ, info, pipe, slabWithBores, spline } from 
 import type { Ctx, Model, ModelApi } from "../core/types";
 import { TAU, V3, clamp, lerp, rad, wrap } from "../core/util";
 import { GEO, STROKE_NAMES, computeCycle, fmep, strokeOf, volume, type Cycle } from "../engine/cycle";
-import { Flow, makeCrankshaft, makeGas, makePistonRod, makePort, makeSparkPlug, makeValve } from "../engine/parts";
+import { Flow, makeArrow, makeCrankshaft, makeGas, makePistonRod, makePort, makeSparkPlug, makeValve } from "../engine/parts";
 import { crossed } from "../core/audio";
 import { cycleSeconds, speedControls } from "./common";
 import { drawCycleGraph } from "./graph";
@@ -164,11 +164,13 @@ export const inline4: Model = {
     /* ── 흡기: 서지 탱크 · 러너 · 스로틀 · 연료 레일 · 인젝터 ── */
     const ports: { inF: Flow; exF: Flow; inPath: Vector3[]; exPath: Vector3[] }[] = [];
     const sprays: Flow[] = [];
-    const portM = M.mat("portGlass", { color: "#cfe8ff", alpha: 0.22, spec: 0.8 }), exM = M.mat("exGlass", { color: "#e8c8b0", alpha: 0.24, spec: 0.8 });
+    const exPortMs: StandardMaterial[] = [];
+    const portM = M.mat("portGlass", { color: "#cfe8ff", alpha: 0.22, spec: 0.8 });
     for (const u of units) {
       const s = u.vs[0].seat, e = u.vs[2].seat, z = u.z;
       const ip = makePort(ctx, "inPort", [V3(-18.5, D + 11.5, z), V3(-15.5, D + 7.6, z), V3(-11, D + 5.4, z), V3(-7.6, D + 4.0, z), V3(-4.6, D + 3.1, z), V3(s.x - 0.1, s.y + 1.2, z), V3(s.x + 0.1, s.y - 0.4, z)], 1.25, portM, { color: "#7fd8ff", count: 26 });
-      const ep = makePort(ctx, "exPort", [V3(e.x + 0.1, e.y - 0.4, z), V3(e.x - 0.1, e.y + 1.2, z), V3(4.6, D + 3.0, z), V3(7.6, D + 3.6, z), V3(10.4, D + 2.6, z)], 1.2, exM, { color: "#c9a27a", count: 18 });
+      const exMi = M.mat("exGlass" + u.i, { color: "#e8c8b0", alpha: 0.26, spec: 0.8, unique: true }); exPortMs.push(exMi);
+      const ep = makePort(ctx, "exPort", [V3(e.x + 0.1, e.y - 0.4, z), V3(e.x - 0.1, e.y + 1.2, z), V3(4.6, D + 3.0, z), V3(7.6, D + 3.6, z), V3(10.4, D + 2.6, z)], 1.2, exMi, { color: "#ff9a4a", count: 22 });
       intakeParts.push(ip.mesh); helpers.push(ip.flow.mesh, ep.flow.mesh);
       ports.push({ inF: ip.flow, exF: ep.flow, inPath: ip.path, exPath: ep.path });
       const a = V3(-12.6, D + 8.4, z), b = V3(-9.6, D + 5.6, z), dir = b.subtract(a), len = dir.length();
@@ -454,6 +456,8 @@ export const inline4: Model = {
     ctx.label("PCV 밸브", V3(-4.5, D + 20, CZ[3]), MD);
     const tGdi = ctx.label("고압 연료 펌프 (GDI)", V3(camC[0].x, camC[0].y + 4.4, L1 + 3), { cls: "val", ...MD });
     const tStart = ctx.label("", V3(11.6, -5, L1 + 2), { cls: "hot", maxDist: 160 });
+    // 배기 밸브가 열릴 때: 캠이 밸브를 미는 화살표
+    const exArrows = units.map((u) => { const a = makeArrow(ctx, "exPush" + u.i, "#ff7a2a", 0.32); helpers.push(...a.meshes); return a; });
     const cylTags = units.map((u) => ctx.label(`${u.i + 1}번`, V3(-6.5, D + 15, u.z), { cls: "val", maxDist: 160 }));
     const sTags = units.map((u) => ctx.label("", V3(-R, 0.6, 0), { node: u.pr.piston, maxDist: 130 }));
     ctx.label("크랭크축", V3(-4, -4, CZ[1] + 4.8), MD);
@@ -519,6 +523,7 @@ export const inline4: Model = {
         oblique: { label: "비스듬히", target: [0, 10, 0], alpha: Math.PI + 0.65, beta: 1.15, radius: 135 },
         pistons: { label: "피스톤 · 크랭크", target: [0, 4, 0], alpha: Math.PI + 0.15, beta: 1.5, radius: 72 },
         valves: { label: "밸브 · 캠", target: [-1, D + 9, 0], alpha: Math.PI + 0.45, beta: 0.95, radius: 64 },
+        exValve: { label: "배기 밸브 가까이", target: [0.5, D + 3, CZ[1]], alpha: Math.PI + 0.12, beta: 1.32, radius: 30 },
         valveAct: { label: "밸브 동작 (흡기·배기)", target: [1, D + 7, 0], alpha: Math.PI + 0.3, beta: 0.66, radius: 54 },
         front: { label: "앞 · 벨트", target: [0, 10, L0 - 5], alpha: -Math.PI / 2 - 0.45, beta: 1.32, radius: 105 },
         back: { label: "뒤 · 시동 모터", target: [2, 0, L1], alpha: Math.PI / 2 + 0.55, beta: 1.3, radius: 85 },
@@ -575,6 +580,12 @@ export const inline4: Model = {
           const li2 = u.vs[0].lift() / 0.95, le2 = u.vs[2].lift() / 0.9;
           for (const j of [0, 1]) u.vs[j].mat.emissiveColor.set(0.05 * li2, 0.35 * li2, 1.0 * li2);
           for (const j of [2, 3]) u.vs[j].mat.emissiveColor.set(1.0 * le2, 0.45 * le2, 0.05 * le2);
+          // 배기 밸브가 열린 동안 바로 앞을 가리는 흡기 밸브를 흐리게 해 뒤의 배기 밸브가 보이게 한다
+          const ghost = !st.pure && le2 > 0.04 && li2 < 0.04 ? 0.15 : 1;
+          for (const j of [0, 1]) for (const m of u.vs[j].parts) m.visibility = ghost;
+          exPortMs[u.i].emissiveColor.set(0.95 * le2, 0.4 * le2, 0.06 * le2); exPortMs[u.i].alpha = 0.26 + 0.3 * le2;
+          { const v = u.vs[2], top = v.seat.add(v.dir.scale(12.6 - v.lift())), L = 1.2 + 2.4 * le2;
+            exArrows[u.i].set(top.add(v.dir.scale(L)).add(V3(0, 0, 1.25)), v.dir.scale(-L)); exArrows[u.i].node.setEnabled(!st.pure && le2 > 0.04); }
           cylTags[u.i].set(`${u.i + 1}번 · ${li2 > 0.05 && le2 > 0.05 ? "흡기·배기 함께 열림 (겹침)" : li2 > 0.05 ? `흡기 밸브 열림 ${(u.vs[0].lift() * 10).toFixed(1)} mm` : le2 > 0.05 ? `배기 밸브 열림 ${(u.vs[2].lift() * 10).toFixed(1)} mm` : "밸브 닫힘"}`);
           cylTags[u.i].el.className = "tag " + (le2 > 0.05 ? "hot" : li2 > 0.05 ? "cool" : "val");
           if (!st.pure) u.gas.set(th, ph, firing ? at(cyc.xb, ph) : 0, firing ? at(cyc.T, ph) : 330);

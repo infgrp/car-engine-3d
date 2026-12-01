@@ -169,7 +169,7 @@ export function makeValve(ctx: Ctx, kind: "in" | "ex", x0: number, z: number, o:
   const angA = Math.atan2(-dir.y, -dir.x), phiP = valvePeak(vt);
   let L = 0;
   return {
-    camCenter: camC, seat, dir, mat: vm,
+    camCenter: camC, seat, dir, mat: vm, parts: [head, stem, spring, ret, bucket] as Mesh[],
     lift: () => L,
     update(phi: number) {
       L = valveLift(phi, vt);
@@ -177,7 +177,7 @@ export function makeValve(ctx: Ctx, kind: "in" | "ex", x0: number, z: number, o:
       camNode.rotation.z = angA - rad(wrap(phi - phiP, 720)) / 2;
       spring.scaling.y = (s1 - L - s0) / (s1 - s0);
     },
-  } as ValveSet & { camCenter: Vector3; seat: Vector3; dir: Vector3; mat: StandardMaterial };
+  } as ValveSet & { camCenter: Vector3; seat: Vector3; dir: Vector3; mat: StandardMaterial; parts: Mesh[] };
 }
 
 /* ───── 점화 플러그 · 점화 코일 ───── */

@@ -29,6 +29,9 @@ export const twoStroke: Model = {
     { id: "showMol", type: "check", label: "실린더 · 크랭크실 속 알갱이", value: true },
     { id: "showFlow", type: "check", label: "혼합기 · 배기가스 흐름 보이기", value: true },
     { id: "showForce", type: "check", label: "가스가 피스톤을 미는 힘 화살표", value: true },
+    { id: "autoAdv", type: "check", label: "점화 시기 자동 (CDI 진각 곡선)", value: false, hint: "CDI 가 회전수에 맞춰 점화 시기를 바꾼다: 낮은 회전에선 늦게, 중간에선 일찍, 아주 높은 회전에선 다시 조금 늦게" },
+    { id: "oilMix", type: "select", label: "연료 : 오일 섞는 비율", value: "50", options: [["25", "25 : 1 (오일 많음 — 연기 많음)"], ["50", "50 : 1 (보통)"], ["100", "100 : 1 (오일 적음 — 마모 위험)"]] },
+    { type: "button", label: "🦵 시동 끄기 / 킥 걸기", action: "kick" },
   ],
   explain: `
     <h3>크랭크 한 바퀴에 두 행정</h3>
@@ -49,6 +52,13 @@ export const twoStroke: Model = {
     <p>배기 포트 양옆의 주 소기 포트 둘(뒤쪽 것이 보이고 앞쪽 것은 잘라 낸 쪽)과 배기 포트 맞은편의 부스트 포트가 혼합기를 맞은편 벽으로 비스듬히 뿜어 올린다. 흐름이 고리처럼 돌며 탄 가스를 배기 포트 쪽으로 밀어낸다.</p>
     <h3>가스 교환 — 포트로 나가고 들어오는 길</h3>
     <p>배기 포트가 열리는 순간 아직 압력이 높은 탄 가스 절반쯤이 확 빠져나간다(블로다운 — 섬광). 조금 뒤 소기 포트가 열리면 크랭크실에서 눌린 새 혼합기가 들어와 남은 탄 가스를 배기 포트로 밀어낸다. 끝내 빠지지 못한 탄 가스(회색)는 새 혼합기와 섞인 채 압축된다 — 4행정보다 잔류 가스가 많다. '포트 전개도' 그래프로 피스톤 머리가 포트 창을 여닫는 모습을 펼쳐 볼 수 있다.</p>
+    <h3>킥 시동 · CDI 진각 · 기화기</h3>
+    <ul>
+      <li><b>킥 시동</b>: 발로 킥 레버를 밟으면 톱니(킥 기어)가 크랭크축을 몇 바퀴 빠르게 돌린다. 마그네토는 엔진이 돌아야 전기를 만드므로, 이때 처음 생긴 전기로 불꽃이 튀어 시동이 걸린다 — 배터리가 없어도 된다.</li>
+      <li><b>CDI 진각</b>: 회전이 빠를수록 불꽃이 퍼지는 동안 크랭크가 더 많이 돌므로 점화를 일찍 한다. 다만 팽창실이 공명하는 높은 회전에서는 일부러 조금 늦춰 배기 온도를 올리고 노킹을 막는다.</li>
+      <li><b>기화기</b>: 공기 통로가 좁아지는 목(벤투리)에서 공기가 빨라지면 압력이 낮아져(베르누이 원리) 메인 제트에서 연료가 빨려 나와 안개가 된다. 슬라이드에 달린 바늘이 제트 구멍을 얼마나 막느냐로 연료량이 정해진다.</li>
+      <li><b>연료 : 오일 비율</b>: 오일이 많으면 흰 연기가 많고 점화 플러그가 더러워지며, 너무 적으면 피스톤과 베어링이 긁혀 엔진이 붙어 버린다(소착).</li>
+    </ul>
     <h3>플라이휠 마그네토</h3>
     <p>크랭크축 끝의 플라이휠 안쪽에 영구 자석이 붙어 있고, 고정된 코일 옆을 지날 때 <span class="key">전자기 유도</span>로 전기가 생겨 점화 장치(CDI)에 쓴다 — 배터리 없이도 시동이 걸린다.</p>
     <p class="note">'🔊 엔진 소리'를 켜면 폭발마다 소리가 난다. 2행정은 한 바퀴마다 터져 같은 회전수의 4행정 단기통보다 두 배 자주, 높고 날카롭게 들린다.</p>`,
@@ -142,7 +152,23 @@ export const twoStroke: Model = {
     const inPipe = pipe(scene, "intake2t", inPath, 1.3, M.mat("trGlass", {}), false); inPipe.metadata = { noShadow: true, noOcclude: true };
     const carb = MeshBuilder.CreateBox("carb", { width: 4, height: 3.6, depth: 3.6 }, scene); carb.position.set(-15, 1.5, 0); carb.material = M.mat("carbMat", { color: "#c9cfd4", spec: 0.5, alpha: 0.5 }); carb.metadata = { noShadow: true, noOcclude: true };
     const slide = MeshBuilder.CreateBox("carbSlide", { width: 1.4, height: 3, depth: 2.6 }, scene); slide.material = M.brass;
-    const bowl = MeshBuilder.CreateCylinder("floatBowl", { height: 2.2, diameter: 3.2, tessellation: 24 }, scene); bowl.position.set(-15, -1.6, 0); bowl.material = M.alu;
+    const bowl = MeshBuilder.CreateCylinder("floatBowl", { height: 2.2, diameter: 3.2, tessellation: 24 }, scene); bowl.position.set(-15, -1.6, 0); bowl.material = M.mat("bowlGlass", { color: "#c9cfd4", alpha: 0.45, spec: 0.6 }); bowl.metadata = { noShadow: true, noOcclude: true };
+    // 기화기 속: 벤투리 목 · 메인 제트 · 바늘 · 뜨개
+    const venturi = MeshBuilder.CreateTorus("venturi", { diameter: 2.2, thickness: 0.7, tessellation: 32 }, scene); venturi.rotation.z = Math.PI / 2; venturi.position.set(-15, 1.5, 0); venturi.material = M.alu;
+    const jet = MeshBuilder.CreateCylinder("mainJet", { height: 2.6, diameter: 0.35, tessellation: 12 }, scene); jet.position.set(-15, -0.2, 0); jet.material = M.brass;
+    const jetNeedle = MeshBuilder.CreateCylinder("jetNeedle", { height: 2.6, diameterTop: 0.22, diameterBottom: 0.04, tessellation: 10 }, scene); jetNeedle.parent = slide; jetNeedle.position.y = -2.4; jetNeedle.material = M.steel;
+    const floatM = MeshBuilder.CreateBox("carbFloat", { width: 2.2, height: 0.7, depth: 1.6 }, scene); floatM.position.set(-15, -1.7, 0); floatM.material = M.mat("floatMat", { color: "#3a3f45", spec: 0.3 });
+    info(venturi, "벤투리 (기화기의 좁은 목)", "공기 길이 좁아지는 곳. 같은 양의 공기가 빨리 지나가야 하므로 속도가 빨라지고 압력이 낮아진다(베르누이 원리) — 그 낮은 압력이 연료를 빨아올린다.");
+    info(jet, "메인 제트", "뜨개 통의 연료가 빨려 올라오는 작은 구멍의 관. 구멍 크기(번호)가 최대 연료량을 정한다.");
+    info(jetNeedle, "제트 니들", "스로틀 슬라이드와 함께 오르내리는 가는 바늘. 끝이 가늘어서, 슬라이드가 올라갈수록 제트 구멍이 넓어져 연료가 더 나온다.");
+    info(floatM, "뜨개 (플로트)", "연료 높이에 따라 뜨고 가라앉으며 바늘 밸브를 여닫아 뜨개 통의 연료 높이를 일정하게 지킨다.");
+    const fuelMist = new Flow(scene, "carbMist", [V3(-15, 0.9, 0), V3(-15, 1.5, 0), V3(-12, 1.4, 0), V3(-9.4, 1.2, 0)], { count: 26, size: 0.2, color: "#ffe08a", spread: 0.6 });
+    // 킥 레버 (앞쪽): 밟으면 아래로 돌며 킥 기어가 크랭크를 돌린다
+    const kick = new TransformNode("kickN", scene); kick.position.set(7, -4.5, -7.2);
+    const kArm = MeshBuilder.CreateBox("kickArm", { width: 9, height: 0.9, depth: 0.9 }, scene); kArm.position.x = 4.5; kArm.parent = kick; kArm.material = M.mat("kickMat", { color: "#2b2f35", metal: true });
+    const kPeg = MeshBuilder.CreateCylinder("kickPeg", { height: 2.4, diameter: 1.0, tessellation: 16 }, scene); kPeg.rotation.x = Math.PI / 2; kPeg.position.set(9, 0, -1); kPeg.parent = kick; kPeg.material = M.rubber;
+    const kHub = MeshBuilder.CreateCylinder("kickHub", { height: 1.4, diameter: 2.4, tessellation: 24 }, scene); kHub.rotation.x = Math.PI / 2; kHub.parent = kick; kHub.material = M.steel;
+    info(kArm, "킥 레버", "발로 밟아 내리면 킥 축의 톱니가 크랭크축 쪽 기어를 돌려 엔진을 돌린다. 놓으면 용수철이 레버를 원래 자리로 되돌린다.");
     const fuelLv = MeshBuilder.CreateCylinder("bowlFuel", { height: 1.0, diameter: 2.9, tessellation: 24 }, scene); fuelLv.position.set(-15, -2.1, 0); fuelLv.material = M.mat("fuel2t", { color: "#6fbf3a", alpha: 0.7 });
     info(carb, "기화기", "공기가 좁은 목(벤투리)을 빠르게 지나며 압력이 낮아지면 뜨개 통의 연료가 빨려 나와 안개가 된다(베르누이 원리). 스로틀 슬라이드가 오르내리며 공기 양을 조절한다.");
     info(slide, "스로틀 슬라이드", "가속 그립과 줄로 이어진 판. 올라갈수록 공기 길이 넓어지고, 붙은 바늘도 올라가 연료가 더 나온다.");
@@ -278,7 +304,7 @@ export const twoStroke: Model = {
       });
       ccD.m.thinInstanceBufferUpdated("matrix"); ccD.m.thinInstanceBufferUpdated("color");
     };
-    const helpers = [inF.mesh, trF.mesh, tr2F.mesh, exF.mesh, scF.mesh, smoke.mesh, ignPulse.mesh, ccGas, gas, flame, ...aP.meshes, wOut, wBack, wSuck, cylD.m, ccD.m, oilF.mesh, portGlow];
+    const helpers = [fuelMist.mesh, inF.mesh, trF.mesh, tr2F.mesh, exF.mesh, scF.mesh, smoke.mesh, ignPulse.mesh, ccGas, gas, flame, ...aP.meshes, wOut, wBack, wSuck, cylD.m, ccD.m, oilF.mesh, portGlow];
     // 이름표
     ctx.label("배기 포트", V3(R + 1.2, yE + 0.6, -0.6), { cls: "hot", ...MD });
     ctx.label("부스트 포트", V3(-R - 1.2, yT + 0.6, -0.6), { cls: "cool", ...MD });
@@ -286,6 +312,9 @@ export const twoStroke: Model = {
     ctx.label("파워 밸브", V3(R + 2.6, yE + 4.8, 2.8), { cls: "val", ...MD });
     ctx.label("원판형 크랭크", V3(-4, -4.6, -2.4), MD);
     ctx.label("오일 탱크 · 펌프", V3(-16, 15.4, 4), MD);
+    ctx.label("킥 레버", V3(13, -3.4, -8.4), MD);
+    ctx.label("벤투리 · 메인 제트", V3(-15, -3.6, -1.8), MD);
+    const tKick = ctx.label("", V3(4, 6.5, -6), { cls: "hot", maxDist: 160 });
     const tBlow2 = ctx.label("블로다운: 배기 포트가 열리자 탄 가스가 확 빠져나감", V3(R + 4, (yB + yE) / 2 + 3, -1.4), { cls: "hot", maxDist: 120 });
     ctx.label("팽창실", V3(14.5, -1, -3.6), { cls: "hot", ...MD });
     ctx.label("리드 밸브", V3(-9.4, 3.6, -1), MD);
@@ -298,12 +327,14 @@ export const twoStroke: Model = {
     ctx.label("크랭크축", V3(0, -3.2, -5), MD);
     const tStage = ctx.label("", V3(0, D + 1.6, -R - 0.6), { cls: "big", maxDist: 200 });
 
-    const st = { th: 300, cyc: null as Cycle2 | null, key: "", pure: false, last: 300, blow: 0, epo: 98, clock: 0, curveKey: "", curve: [] as { rpm: number; kW: number; Nm: number }[] };
+    const st = { th: 300, cyc: null as Cycle2 | null, key: "", pure: false, last: 300, blow: 0, run: "run" as "off" | "kick" | "run", spd: 1, kickT: 0, fired: 0, adv: 18, epo: 98, clock: 0, curveKey: "", curve: [] as { rpm: number; kW: number; Nm: number }[] };
     const epoFor = (rpm: number) => { const m = String(ctx.val("pv")); return m === "open" ? EPO_OPEN : m === "closed" ? EPO_CLOSED : EPO_CLOSED + (EPO_OPEN - EPO_CLOSED) * clamp((rpm - 5500) / 2500, 0, 1); };
     const recompute = () => {
       const ep = Math.round(st.epo);
-      const k = `${ctx.num("rpm")}|${ctx.num("throttle")}|${ctx.num("adv")}|${ep}`;
-      if (k !== st.key || !st.cyc) { st.key = k; st.cyc = computeCycle2({ rpm: ctx.num("rpm"), throttle: ctx.num("throttle") / 100, advance: ctx.num("adv"), epo: ep }); }
+      const rpmA = ctx.num("rpm");
+      if (ctx.val("autoAdv")) { const a = Math.round(rpmA < 1500 ? 8 : rpmA < 6000 ? 8 + (20 * (rpmA - 1500)) / 4500 : 28 - (10 * Math.min(1, (rpmA - 6000) / 4000))); if (a !== ctx.num("adv")) ctx.set("adv", a); }
+      const k = `${rpmA}|${ctx.num("throttle")}|${ctx.num("adv")}|${ep}`;
+      if (k !== st.key || !st.cyc) { st.key = k; st.cyc = computeCycle2({ rpm: rpmA, throttle: ctx.num("throttle") / 100, advance: ctx.num("adv"), epo: ep }); }
       return st.cyc;
     };
     const at = (a: Float32Array, t: number) => { const i = Math.floor(wrap(t, 360)), u = wrap(t, 360) - i; return lerp(a[i % 360], a[(i + 1) % 360], u); };
@@ -318,6 +349,8 @@ export const twoStroke: Model = {
       graphNote: "파랑 띠: 소기 포트 열림, 주황 띠: 배기 포트 열림, 초록 띠: 리드 밸브 열림. 굵은 선: 실린더 압력, 가는 선: 크랭크실 압력.",
       cams: {
         front: { label: "앞에서 (단면)", target: [0, 8, 0], alpha: -Math.PI / 2, beta: 1.5, radius: 92 },
+        kick: { label: "킥 시동", target: [6, -2, -6], alpha: -Math.PI / 2 + 0.35, beta: 1.3, radius: 40 },
+        carb: { label: "기화기 속", target: [-14, 0.5, 0], alpha: -Math.PI / 2 - 0.15, beta: 1.4, radius: 16 },
         ports: { label: "포트 가까이", target: [0, 15, 0], alpha: -Math.PI / 2 - 0.08, beta: 1.45, radius: 32 },
         scav: { label: "소기 포트 셋", target: [0, 14, 1], alpha: -Math.PI / 2 - 0.9, beta: 1.2, radius: 34 },
         valve: { label: "파워 밸브", target: [R + 1, 16, 0], alpha: -Math.PI / 2 + 0.5, beta: 1.3, radius: 22 },
@@ -326,25 +359,40 @@ export const twoStroke: Model = {
         magneto: { label: "마그네토 (뒤)", target: [0, 0, 10], alpha: Math.PI / 2 + 0.35, beta: 1.35, radius: 42 },
         side: { label: "비스듬히", target: [0, 8, 0], alpha: -Math.PI / 2 - 0.8, beta: 1.15, radius: 95 },
       },
-      stroke: undefined,
-      setPure(on) { st.pure = on; for (const m of helpers) m.setEnabled(!on); tBlow2.hidden = on; if (!on) setFlows(!!ctx.val("showFlow")); },
+      setPure(on) { st.pure = on; for (const m of helpers) m.setEnabled(!on); tBlow2.hidden = on; tKick.hidden = on || st.run === "run"; if (!on) setFlows(!!ctx.val("showFlow")); },
+      action(a) {
+        if (a !== "kick") return;
+        if (st.run === "off") { st.run = "kick"; st.kickT = 0; st.fired = 0; } else st.run = "off";
+      },
       update(dt, dtReal) {
         const cyc = recompute();
         const sec = cycleSeconds(ctx) / 2;           // 2행정은 한 바퀴가 한 사이클
+        // 킥 시동: 꺼짐 → 킥(레버가 내려가며 크랭크를 돌림) → 첫 폭발 → 운전
+        const firing = st.run === "run" || (st.run === "kick" && st.kickT > 0.7);
+        if (st.run === "off") st.spd = Math.max(0, st.spd - dtReal * 0.7);
+        else if (st.run === "kick") {
+          st.kickT += dtReal;
+          st.spd += ((st.kickT < 0.7 ? 0.35 : 0.6 + 0.4 * clamp((st.kickT - 0.7) / 1.0, 0, 1)) - st.spd) * Math.min(1, dtReal * 4);
+          if (st.kickT > 1.9) st.run = "run";
+        } else st.spd += (1 - st.spd) * Math.min(1, dtReal * 2);
+        const kk = st.run === "kick" ? (st.kickT < 0.55 ? st.kickT / 0.55 : Math.max(0, 1 - (st.kickT - 0.55) / 0.5)) : 0;
+        kick.rotation.z = -1.15 * kk;
+        tKick.hidden = st.pure || st.run === "run";
+        tKick.set(st.run === "off" ? (st.spd > 0.02 ? "엔진 꺼지는 중 — 점화 멈춤" : "엔진 꺼짐 — '🦵 킥 걸기' 단추를 누르세요") : st.kickT < 0.7 ? "킥! 레버를 밟아 크랭크를 돌림 — 마그네토가 전기를 만들기 시작" : "첫 폭발! 엔진이 스스로 돈다");
         st.last = st.th;
-        st.th = wrap(st.th + (360 / sec) * dt, 360);
+        st.th = wrap(st.th + (360 / sec) * dt * st.spd, 360);
         const t = st.th;
         crank.set(t); pr.set(t);
         // 폭발음: 상사점 뒤 8° 를 지날 때
-        if (dt > 0 && crossed(st.last, t, 8, 360)) ctx.audio.fire("2t", clamp(cyc.pmax / 45, 0.2, 1) * (0.5 + 0.5 * ctx.num("throttle") / 100), 0);
+        if (dt > 0 && firing && st.spd > 0.05 && crossed(st.last, t, 8, 360)) { ctx.audio.fire("2t", clamp(cyc.pmax / 45, 0.2, 1) * (0.5 + 0.5 * ctx.num("throttle") / 100), 0); st.fired++; }
         // 점화 · 마그네토
-        const sp = wrap(t - cyc.spark, 360); plug.set(sp < 6 ? 1 - sp / 6 : 0);
+        const sp = wrap(t - cyc.spark, 360); plug.set(firing && sp < 6 ? 1 - sp / 6 : 0);
         const magA = wrap(t, 180); coilM.emissiveColor.set(magA < 25 ? 0.9 * (1 - magA / 25) : 0, magA < 25 ? 0.35 * (1 - magA / 25) : 0, 0);
         // 리드 밸브 · 기화기 슬라이드
         const reed = at(cyc.reed, t);
         petals[0].rotation.z = 0.5 * reed; petals[1].rotation.z = -0.5 * reed;
         const thr = ctx.num("throttle") / 100; slide.position.set(-15, 1.5 + 1.6 * thr, 0);
-        const xb = at(cyc.xb, t), T = at(cyc.T, t), p = at(cyc.p, t);
+        const xb = firing ? at(cyc.xb, t) : 0, T = firing ? at(cyc.T, t) : 330, p = firing ? at(cyc.p, t) : Math.min(at(cyc.p, t), 12);
         tStage.set(STAGES[stage(t)] + (stage(t) === 2 && reed > 0.05 ? " — 크랭크실은 흡입 중" : stage(t) === 0 && t < 60 ? " — 크랭크실은 압축 중" : ""));
         if (st.pure) return;
         // 연소실 기체
@@ -375,7 +423,8 @@ export const twoStroke: Model = {
           wSuck.setEnabled(f > 0.18 && f < 0.37); if (f > 0.18 && f < 0.37) placeRing(wSuck, 0.25 * (0.37 - f) / 0.19);
           exF.density = clamp(exo * 1.4, 0, 1); exF.update(dt, 0.05 + (0.35 + (t < cyc.epo + 30 ? 0.6 : 0)) * exo * k);
           scF.density = clamp(tro * exo * 3 * cyc.shortCircuit * 3, 0, 1); scF.update(dt, 0.1 + 0.6 * tro * k);
-          smoke.density = clamp(thr * 0.8, 0.15, 0.8); smoke.update(dt, 0.12);
+          const mix = Number(ctx.val("oilMix")); smoke.density = clamp(thr * 0.8 * (50 / mix) * (firing ? 1 : 0.1), 0.05, 1); smoke.update(dt, 0.12);
+          fuelMist.density = clamp(reed * 1.4 * (0.3 + thr), 0, 1); fuelMist.update(dt, 0.25 + 0.5 * reed);
         }
         const spk = wrap(t - cyc.spark, 360); ignPulse.density = spk > 345 || spk < 1 ? 1 : 0; ignPulse.update(dt, 2.5);
         // 힘 화살표
@@ -425,6 +474,9 @@ export const twoStroke: Model = {
           ["열효율 (일 ÷ 공급한 연료)", pct(cyc.eta), "good"],
           ["유효 압축비 (배기 포트 닫힌 뒤)", `${CR2.toFixed(1)} : 1`],
           ["실제 1초 폭발 횟수", `${(rpm / 60).toFixed(0)} 번 (4행정의 2배)`],
+          ["엔진 상태", st.run === "off" ? "꺼짐" : st.run === "kick" ? `킥 시동 중 (폭발 ${st.fired} 번)` : "운전 중", st.run === "run" ? "good" : "warn"],
+          ["점화 시기", `상사점 전 ${ctx.num("adv")}°${ctx.val("autoAdv") ? " (CDI 자동 진각)" : ""}`],
+          ["연료 : 오일", (() => { const m = Number(ctx.val("oilMix")); return m <= 25 ? "25 : 1 — 윤활 넉넉, 흰 연기 많음" : m >= 100 ? "100 : 1 — 연기 적지만 소착(긁힘) 위험" : "50 : 1 — 보통"; })(), Number(ctx.val("oilMix")) >= 100 ? "warn" : ""],
           ["노킹", cyc.knock ? "위험" : "없음", cyc.knock ? "bad" : "good"],
         ];
       },
