@@ -124,7 +124,7 @@ export function makePistonRod(ctx: Ctx, x: number, name = "", z = 0) {
 
 /* ───── 밸브 · 스프링 · 버킷 · 캠 한 벌 ───── */
 export interface ValveSet { update(phi: number): void; lift: () => number }
-export function makeValve(ctx: Ctx, kind: "in" | "ex", x0: number, z: number, o: { k?: number; lobe?: boolean } = {}) {
+export function makeValve(ctx: Ctx, kind: "in" | "ex", x0: number, z: number, o: { k?: number; lobe?: boolean; glow?: boolean } = {}) {
   const { scene, M } = ctx;
   const D = GEO.deck, tilt = rad(18), s = kind === "in" ? -1 : 1;
   const ux = s * Math.sin(tilt), uy = Math.cos(tilt);
@@ -133,7 +133,7 @@ export function makeValve(ctx: Ctx, kind: "in" | "ex", x0: number, z: number, o:
   const vt = VALVE[kind];
   const k = o.k ?? 1, headD = (kind === "in" ? 3.4 : 2.9) * k, stemL = 10.6;
   const valve = new TransformNode("valve" + kind, scene);
-  const vm = kind === "in" ? M.mat("valveIn", { color: "#c9d1d8", metal: true }) : M.mat("valveEx", { color: "#b49a86", metal: true });
+  const vm = kind === "in" ? M.mat(o.glow ? `valveIn_${z}` : "valveIn", { color: "#c9d1d8", metal: true, unique: !!o.glow }) : M.mat(o.glow ? `valveEx_${z}` : "valveEx", { color: "#b49a86", metal: true, unique: !!o.glow });
   const head = MeshBuilder.CreateCylinder("vHead", { height: 0.45, diameterTop: headD - 0.6, diameterBottom: headD, tessellation: 36 }, scene); head.position.y = 0.2; head.parent = valve; head.material = vm;
   const stem = MeshBuilder.CreateCylinder("vStem", { height: stemL, diameter: 0.6, tessellation: 12 }, scene); stem.position.y = stemL / 2; stem.parent = valve; stem.material = vm;
   info(head, kind === "in" ? "흡기 밸브" : "배기 밸브", kind === "in"
@@ -151,6 +151,7 @@ export function makeValve(ctx: Ctx, kind: "in" | "ex", x0: number, z: number, o:
   info(spring, "밸브 스프링", "캠이 밸브를 밀어 연 뒤 다시 닫아 주는 용수철. 1분에 수천 번 빠르게 닫혀야 해서 아주 단단하다.");
   const ret = MeshBuilder.CreateCylinder("vRet", { height: 0.4, diameter: 2.8 * k, tessellation: 24 }, scene); ret.position.y = s1 + 0.2; ret.parent = valve; ret.material = M.steel;
   const bucket = MeshBuilder.CreateCylinder("vBucket", { height: 1.9, diameter: 3.1 * k, tessellation: 32 }, scene); bucket.position.y = stemL + 0.95; bucket.parent = valve; bucket.material = M.mat("bucketMat", { color: "#d9dee2", metal: true });
+  if (o.glow) bucket.material = vm;
   info(bucket, "버킷 태핏", "캠과 밸브 사이의 컵 모양 부품. 캠의 미는 힘을 받아 밸브를 곧게 눌러 내린다.");
   valve.position.copyFrom(seat); valve.rotation.z = -s * tilt;
   // 캠: 기초원 반지름 Rb + 돌기. 돌기 끝 방향을 지역 +x 로 만들고, 사이클 각에 맞춰 돌린다
@@ -168,7 +169,7 @@ export function makeValve(ctx: Ctx, kind: "in" | "ex", x0: number, z: number, o:
   const angA = Math.atan2(-dir.y, -dir.x), phiP = valvePeak(vt);
   let L = 0;
   return {
-    camCenter: camC, seat, dir,
+    camCenter: camC, seat, dir, mat: vm,
     lift: () => L,
     update(phi: number) {
       L = valveLift(phi, vt);
@@ -176,7 +177,7 @@ export function makeValve(ctx: Ctx, kind: "in" | "ex", x0: number, z: number, o:
       camNode.rotation.z = angA - rad(wrap(phi - phiP, 720)) / 2;
       spring.scaling.y = (s1 - L - s0) / (s1 - s0);
     },
-  } as ValveSet & { camCenter: Vector3; seat: Vector3; dir: Vector3 };
+  } as ValveSet & { camCenter: Vector3; seat: Vector3; dir: Vector3; mat: StandardMaterial };
 }
 
 /* ───── 점화 플러그 · 점화 코일 ───── */

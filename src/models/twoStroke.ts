@@ -1,6 +1,6 @@
 /* 2행정 가솔린 기관 — 크랭크실 소기 · 피스톤 포트 · 리드 밸브 · 팽창실 (공랭 단기통)
  *  좌표: 크랭크축 = z, 실린더 = y. 배기 포트 = +x 쪽, 소기 포트 · 흡기 = −x 쪽. 앞(−z) 반을 잘라 본다 */
-import { Color3, Matrix, Mesh, MeshBuilder, Quaternion, StandardMaterial, TransformNode, Vector3 } from "@babylonjs/core";
+import { Color3, Matrix, Mesh, MeshBuilder, PointLight, Quaternion, StandardMaterial, TransformNode, Vector3 } from "@babylonjs/core";
 import { crossed } from "../core/audio";
 import { addShell, extrudeY, info, pipe, spline } from "../core/geom";
 import type { Ctx, Model, ModelApi } from "../core/types";
@@ -25,7 +25,7 @@ export const twoStroke: Model = {
     { id: "adv", label: "점화 시기 (상사점 전)", min: 0, max: 40, step: 1, value: 18, unit: "°" },
     ...speedControls(22),
     { id: "pv", type: "select", label: "파워 밸브 (배기 포트 높이)", value: "auto", options: [["auto", "자동 (회전수에 따라)"], ["closed", "닫힘 (낮은 포트 · 저속형)"], ["open", "열림 (높은 포트 · 고속형)"]] },
-    { id: "graph", type: "select", label: "그래프", value: "pt", options: [["pt", "실린더 · 크랭크실 압력과 포트 시기"], ["wave", "팽창실 압력파 (배기 포트 앞)"], ["power", "출력 곡선 (회전수에 따른 힘)"], ["pv", "압력-부피 (P-V) 선도"]] },
+    { id: "graph", type: "select", label: "그래프", value: "pt", options: [["pt", "실린더 · 크랭크실 압력과 포트 시기"], ["wave", "팽창실 압력파 (배기 포트 앞)"], ["power", "출력 곡선 (회전수에 따른 힘)"], ["map", "포트 전개도 (실린더 벽을 펼친 그림)"], ["pv", "압력-부피 (P-V) 선도"]] },
     { id: "showMol", type: "check", label: "실린더 · 크랭크실 속 알갱이", value: true },
     { id: "showFlow", type: "check", label: "혼합기 · 배기가스 흐름 보이기", value: true },
     { id: "showForce", type: "check", label: "가스가 피스톤을 미는 힘 화살표", value: true },
@@ -47,6 +47,8 @@ export const twoStroke: Model = {
     <p>배기 포트가 높으면(일찍 열리면) 높은 회전에서 탄 가스가 충분히 빠지지만, 낮은 회전에서는 폭발 행정이 짧아지고 혼합기가 많이 샌다. 파워 밸브는 배기 포트 위에 들어가는 칼날 모양 판으로, 낮은 회전에서는 내려와 포트를 낮추고 높은 회전에서는 올라가 포트를 높여 두 가지 장점을 다 얻는다.</p>
     <h3>소기 포트 셋 (슈뉘를레 루프 소기)</h3>
     <p>배기 포트 양옆의 주 소기 포트 둘(뒤쪽 것이 보이고 앞쪽 것은 잘라 낸 쪽)과 배기 포트 맞은편의 부스트 포트가 혼합기를 맞은편 벽으로 비스듬히 뿜어 올린다. 흐름이 고리처럼 돌며 탄 가스를 배기 포트 쪽으로 밀어낸다.</p>
+    <h3>가스 교환 — 포트로 나가고 들어오는 길</h3>
+    <p>배기 포트가 열리는 순간 아직 압력이 높은 탄 가스 절반쯤이 확 빠져나간다(블로다운 — 섬광). 조금 뒤 소기 포트가 열리면 크랭크실에서 눌린 새 혼합기가 들어와 남은 탄 가스를 배기 포트로 밀어낸다. 끝내 빠지지 못한 탄 가스(회색)는 새 혼합기와 섞인 채 압축된다 — 4행정보다 잔류 가스가 많다. '포트 전개도' 그래프로 피스톤 머리가 포트 창을 여닫는 모습을 펼쳐 볼 수 있다.</p>
     <h3>플라이휠 마그네토</h3>
     <p>크랭크축 끝의 플라이휠 안쪽에 영구 자석이 붙어 있고, 고정된 코일 옆을 지날 때 <span class="key">전자기 유도</span>로 전기가 생겨 점화 장치(CDI)에 쓴다 — 배터리 없이도 시동이 걸린다.</p>
     <p class="note">'🔊 엔진 소리'를 켜면 폭발마다 소리가 난다. 2행정은 한 바퀴마다 터져 같은 회전수의 4행정 단기통보다 두 배 자주, 높고 날카롭게 들린다.</p>`,
@@ -116,7 +118,20 @@ export const twoStroke: Model = {
     const exPath = spline([V3(R - 0.4, (yB + yE) / 2 + 0.3, 0), V3(R + 3, (yB + yE) / 2 + 0.6, 0), V3(R + 7.5, 13.5, 0), V3(13.5, 7, 0), V3(14.5, -2, 0), V3(15, -10, 0), V3(16.5, -16, 0), V3(20, -19.5, 0), V3(28, -20, 0)], 10);
     const rAt = (t: number) => t < 0.12 ? 1.35 : t < 0.38 ? lerp(1.35, 3.6, (t - 0.12) / 0.26) : t < 0.56 ? 3.6 : t < 0.72 ? lerp(3.6, 0.9, (t - 0.56) / 0.16) : t < 0.86 ? 0.9 : 2.3;
     const exPipe = MeshBuilder.CreateTube("expansionChamber", { path: exPath, radiusFunction: (i) => rAt(i / (exPath.length - 1)), tessellation: 32, sideOrientation: Mesh.DOUBLESIDE }, scene);
-    exPipe.material = M.mat("chamberMat", { color: "#c9ced3", alpha: 0.3, spec: 0.8 }); exPipe.metadata = { noShadow: true, noOcclude: true };
+    const chamberM = M.mat("chamberMat", { color: "#c9ced3", alpha: 0.3, spec: 0.8, unique: true });
+    exPipe.material = chamberM; exPipe.metadata = { noShadow: true, noOcclude: true };
+    const blowLight = new PointLight("blowdown2t", V3(R + 2.5, (yB + yE) / 2 + 1, -1), scene); blowLight.diffuse = Color3.FromHexString("#ff8a3d"); blowLight.range = 16; blowLight.intensity = 0;
+    const portGlowM = new StandardMaterial("exPortGlow", scene); portGlowM.disableLighting = true; portGlowM.diffuseColor = Color3.Black(); portGlowM.emissiveColor = Color3.FromHexString("#ff7a2a"); portGlowM.alpha = 0;
+    const portGlow = MeshBuilder.CreatePlane("exPortGlowPlane", { width: 2.6, height: 1 }, scene); portGlow.rotation.y = -Math.PI / 2; portGlow.material = portGlowM; portGlow.isPickable = false; portGlow.metadata = { noShadow: true, noOcclude: true };
+    // 오일 펌프(자동 급유): 크랭크축에서 돌아가는 작은 펌프가 오일 탱크의 2행정 오일을 흡기관에 조금씩 넣는다
+    const oilTank = MeshBuilder.CreateBox("oilTank", { width: 4, height: 5, depth: 3 }, scene); oilTank.position.set(-16, 12, 4); oilTank.material = M.mat("oilTankMat", { color: "#e9ecef", alpha: 0.55, spec: 0.4 }); oilTank.metadata = { noShadow: true, noOcclude: true };
+    const oilIn = MeshBuilder.CreateBox("oilTankOil", { width: 3.6, height: 3.2, depth: 2.6 }, scene); oilIn.position.set(-16, 11.0, 4); oilIn.material = M.mat("oil2tMat", { color: "#3fa84a", alpha: 0.75 });
+    const oilPump = MeshBuilder.CreateCylinder("oilPump2t", { height: 2.2, diameter: 2.6, tessellation: 20 }, scene); oilPump.rotation.x = Math.PI / 2; oilPump.position.set(-6.5, -6, -6); oilPump.material = M.alu;
+    const oilPath = spline([V3(-16, 9.4, 4), V3(-14, 4, 3), V3(-9, -3, -3), V3(-6.5, -6, -5), V3(-8, -1, -3), V3(-11.6, 1.0, 1.0), V3(-11.6, 1.6, 0.4)], 8);
+    pipe(scene, "oilLine2t", oilPath, 0.16, M.mat("oilLineMat", { color: "#b9e3b9", alpha: 0.7 }));
+    const oilF = new Flow(scene, "oilDrops2t", oilPath, { count: 18, size: 0.28, color: "#3fdc5a", spread: 0 });
+    info(oilTank, "2행정 오일 탱크 (자동 급유)", "휘발유에 오일을 미리 섞는 대신, 따로 담아 둔 2행정 오일을 펌프가 흡기관에 조금씩 넣는다(오일 : 연료 ≈ 1 : 50 ~ 1 : 100). 크랭크실을 지나는 혼합기 속 오일 안개가 베어링과 실린더 벽을 적신다.");
+    info(oilPump, "오일 펌프", "크랭크축(또는 기어)으로 돌아가는 작은 플런저 펌프. 회전수와 스로틀 열림에 맞춰 오일 양을 늘린다.");
     info(exPipe, "팽창실 (튠드 배기관)", "넓어지는 원뿔 · 굵은 배 · 좁아지는 원뿔 · 가는 관(스팅어) · 소음기. 배기 펄스의 반사파로 탄 가스를 빨아내고 빠져나간 새 혼합기를 되밀어 넣어 힘을 키운다. 회전수가 맞으면 힘이 확 세진다(파워 밴드).");
     // 소기 통로 (크랭크실 → 소기 포트)
     const trPath = spline([V3(-5.5, 2.5, 0), V3(-(R + 2.2), 6, 0), V3(-(R + 2.2), yB - 0.5, 0), V3(-(R + 0.9), (yB + yT) / 2, 0), V3(-R + 0.5, (yB + yT) / 2 + 0.6, 0)], 10);
@@ -205,27 +220,50 @@ export const twoStroke: Model = {
     const MC = (h: string) => Color3.FromHexString(h);
     const AIR = MC("#2f8cff"), FUEL = MC("#ffc400"), CO2 = MC("#6f7882"), H2O = MC("#f2fbff"), HOT = MC("#ff6a10");
     let ccMax = 1, ccKey = "";
+    const cumOf = (p: Vector3[]) => { const c = [0]; for (let i = 1; i < p.length; i++) c.push(c[i - 1] + Vector3.Distance(p[i - 1], p[i])); return c; };
+    const pathAt = (path: Vector3[], cum: number[], u: number, out: Vector3) => { const d = clamp(u, 0, 1) * cum[cum.length - 1]; let j = 1; while (j < cum.length - 1 && cum[j] < d) j++; return Vector3.LerpToRef(path[j - 1], path[j], (d - cum[j - 1]) / Math.max(1e-6, cum[j] - cum[j - 1]), out); };
+    const exCum = cumOf(exPath), trCum = cumOf(trPath), tr2Cum = cumOf(tr2Path);
+    const exGap = V3(R - 0.2, (yB + yE) / 2 + 0.4, 0), cyl = new Vector3(), tmpV = new Vector3();
     const updateMol = (dt: number, t: number, cyc: Cycle2, rate: number, clock: number) => {
       const bot = crownY(t), top = D + 0.8, h = Math.max(0.3, top - bot);
       const comb = t >= 300 || t < cyc.epo, xb = at(cyc.xb, t);
-      let fresh: number;
-      if (t >= cyc.epo && t <= PORT.tpo) fresh = 0;
-      else if (t > PORT.tpo && t < cyc.epc) fresh = cyc.trapped * clamp(((t - PORT.tpo) / (cyc.epc - PORT.tpo)) * 1.3, 0, 1);
-      else fresh = cyc.trapped;
       const flameR = xb > 0.002 && xb < 0.999 ? Math.min(GEO.bore, 0.6 + (GEO.bore / 2) * 1.6 * Math.cbrt(xb)) : xb >= 0.999 ? 99 : 0;
+      const TP = PORT.tpo, TC = PORT.tpc, EP = cyc.epo, EC = cyc.epc, TR = 30;
       cylP.forEach((q, i) => {
         q.a -= 1.5 * rate * dt * (0.7 + 0.6 * q.seed);
-        const Rr = R - 0.35, px = Rr * q.r * Math.cos(q.a), py = bot + h * (0.5 + 0.46 * q.r * Math.sin(q.a));
+        const Rr = R - 0.35, px = Rr * q.r * Math.cos(q.a), py = clamp(bot + h * (0.5 + 0.46 * q.r * Math.sin(q.a)), bot + 0.15, top - 0.1);
         const zz = Rr * q.z * Math.sqrt(Math.max(0, 1 - (q.r * Math.cos(q.a)) ** 2)) * 0.95;
+        cyl.set(px, py, zz);
         const dPlug = Math.hypot(px, top - py, zz);
-        let burnt = q.seed >= fresh;
-        if (comb && !burnt && (dPlug < flameR || xb > 0.985) && (t >= 330 || t < cyc.epo)) burnt = true;
+        // 이 알갱이의 시각표: 빠져나가는 때(블로다운 절반 → 나머지는 소기에 밀려) · 새로 들어오는 때
+        const residual = q.seed > cyc.trapped + 0.08;              // 끝내 빠지지 못한 탄 가스
+        const tOut = q.seed < 0.5 ? EP + (q.seed / 0.5) * (TP - EP + 6) : TP + ((q.seed - 0.5) / 0.5) * (EC - 20 - TP);
+        const tIn = Math.max(tOut + TR + 4, TP + (i / cylP.length) * (TC - TP));
+        let sc = 1, burnt: boolean, heat = 0;
+        const pos = tmpV;
+        const out = !residual && t >= tOut && t < tOut + TR, gone = !residual && t >= tOut + TR && t < tIn - TR, coming = !residual && t >= tIn - TR && t < tIn;
+        if (out) {                                                          // 실린더 → 배기 포트 → 팽창실
+          const u = (t - tOut) / TR;
+          if (u < 0.3) Vector3.LerpToRef(cyl, exGap, u / 0.3, pos); else pathAt(exPath, exCum, ((u - 0.3) / 0.7) * 0.55, pos);
+          burnt = true; heat = 0.35 * (1 - u) + (t < TP ? 0.4 : 0);
+        } else if (gone) { pos.copyFrom(cyl); sc = 0; burnt = false; }
+        else if (coming) {                                                  // 소기 통로 → 소기 포트 → 실린더
+          const u = 1 - (tIn - t) / TR, path = i % 2 ? trPath : tr2Path, cum = i % 2 ? trCum : tr2Cum;
+          if (u < 0.65) pathAt(path, cum, 0.45 + (u / 0.65) * 0.55, pos); else Vector3.LerpToRef(path[path.length - 1], cyl, (u - 0.65) / 0.35, pos);
+          burnt = false;
+        } else {
+          pos.copyFrom(cyl);
+          const freshNow = !residual && (t >= tIn || t < EP);
+          burnt = !freshNow;
+          const comb2 = (t >= 330 || t < EP) && (dPlug < flameR || xb > 0.985) && xb > 0.002;
+          if (freshNow && comb2) burnt = true;
+          if (burnt) heat = comb ? (t < EP ? Math.max(0.1, 1 - t / EP) : 1) : 0.03;
+        }
         const o = i * 16, c = i * 4;
-        let k: Color3;
-        if (burnt) { const heat = comb ? (t < cyc.epo ? Math.max(0.1, 1 - t / cyc.epo) : 1) : 0.03; k = Color3.Lerp(q.water ? H2O : CO2, HOT, heat); }
-        else k = q.fuel ? FUEL : AIR;
-        cylD.buf[o] = cylD.buf[o + 5] = cylD.buf[o + 10] = 1;
-        cylD.buf[o + 12] = px; cylD.buf[o + 13] = clamp(py, bot + 0.15, top - 0.1); cylD.buf[o + 14] = zz;
+        const k = burnt ? Color3.Lerp(q.water ? H2O : CO2, HOT, heat) : q.fuel ? FUEL : AIR;
+        if (q.fuel && !burnt) sc *= 0.8;
+        cylD.buf[o] = cylD.buf[o + 5] = cylD.buf[o + 10] = sc;
+        cylD.buf[o + 12] = pos.x; cylD.buf[o + 13] = pos.y; cylD.buf[o + 14] = pos.z;
         cylD.col[c] = k.r; cylD.col[c + 1] = k.g; cylD.col[c + 2] = k.b;
       });
       cylD.m.thinInstanceBufferUpdated("matrix"); cylD.m.thinInstanceBufferUpdated("color");
@@ -240,13 +278,15 @@ export const twoStroke: Model = {
       });
       ccD.m.thinInstanceBufferUpdated("matrix"); ccD.m.thinInstanceBufferUpdated("color");
     };
-    const helpers = [inF.mesh, trF.mesh, tr2F.mesh, exF.mesh, scF.mesh, smoke.mesh, ignPulse.mesh, ccGas, gas, flame, ...aP.meshes, wOut, wBack, wSuck, cylD.m, ccD.m];
+    const helpers = [inF.mesh, trF.mesh, tr2F.mesh, exF.mesh, scF.mesh, smoke.mesh, ignPulse.mesh, ccGas, gas, flame, ...aP.meshes, wOut, wBack, wSuck, cylD.m, ccD.m, oilF.mesh, portGlow];
     // 이름표
     ctx.label("배기 포트", V3(R + 1.2, yE + 0.6, -0.6), { cls: "hot", ...MD });
     ctx.label("부스트 포트", V3(-R - 1.2, yT + 0.6, -0.6), { cls: "cool", ...MD });
     ctx.label("주 소기 포트 (뒤)", V3(0, yT + 1.2, R + 2.4), { cls: "cool", ...MD });
     ctx.label("파워 밸브", V3(R + 2.6, yE + 4.8, 2.8), { cls: "val", ...MD });
     ctx.label("원판형 크랭크", V3(-4, -4.6, -2.4), MD);
+    ctx.label("오일 탱크 · 펌프", V3(-16, 15.4, 4), MD);
+    const tBlow2 = ctx.label("블로다운: 배기 포트가 열리자 탄 가스가 확 빠져나감", V3(R + 4, (yB + yE) / 2 + 3, -1.4), { cls: "hot", maxDist: 120 });
     ctx.label("팽창실", V3(14.5, -1, -3.6), { cls: "hot", ...MD });
     ctx.label("리드 밸브", V3(-9.4, 3.6, -1), MD);
     ctx.label("기화기", V3(-15, 4, -1.8), MD);
@@ -258,7 +298,7 @@ export const twoStroke: Model = {
     ctx.label("크랭크축", V3(0, -3.2, -5), MD);
     const tStage = ctx.label("", V3(0, D + 1.6, -R - 0.6), { cls: "big", maxDist: 200 });
 
-    const st = { th: 300, cyc: null as Cycle2 | null, key: "", pure: false, last: 300, epo: 98, clock: 0, curveKey: "", curve: [] as { rpm: number; kW: number; Nm: number }[] };
+    const st = { th: 300, cyc: null as Cycle2 | null, key: "", pure: false, last: 300, blow: 0, epo: 98, clock: 0, curveKey: "", curve: [] as { rpm: number; kW: number; Nm: number }[] };
     const epoFor = (rpm: number) => { const m = String(ctx.val("pv")); return m === "open" ? EPO_OPEN : m === "closed" ? EPO_CLOSED : EPO_CLOSED + (EPO_OPEN - EPO_CLOSED) * clamp((rpm - 5500) / 2500, 0, 1); };
     const recompute = () => {
       const ep = Math.round(st.epo);
@@ -287,7 +327,7 @@ export const twoStroke: Model = {
         side: { label: "비스듬히", target: [0, 8, 0], alpha: -Math.PI / 2 - 0.8, beta: 1.15, radius: 95 },
       },
       stroke: undefined,
-      setPure(on) { st.pure = on; for (const m of helpers) m.setEnabled(!on); if (!on) setFlows(!!ctx.val("showFlow")); },
+      setPure(on) { st.pure = on; for (const m of helpers) m.setEnabled(!on); tBlow2.hidden = on; if (!on) setFlows(!!ctx.val("showFlow")); },
       update(dt, dtReal) {
         const cyc = recompute();
         const sec = cycleSeconds(ctx) / 2;           // 2행정은 한 바퀴가 한 사이클
@@ -341,6 +381,18 @@ export const twoStroke: Model = {
         // 힘 화살표
         const fOn = !!ctx.val("showForce"); aP.node.setEnabled(fOn);
         if (fOn) { const F = Math.max(0, (p - 1) * 1e5 * GEO.area * 1e-4), L = Math.min(14, F / 2600); aP.set(V3(0, bot + 0.4 + L, -R - 0.6), V3(0, -L, 0)); }
+        // 배기 포트 섬광 · 팽창실 열 · 오일 방울
+        if (dt > 0 && crossed(st.last, t, cyc.epo, 360)) st.blow = 1;
+        st.blow = Math.max(0, st.blow - dtReal * 1.6);
+        const exo2 = portOpen(t, cyc.epo);
+        blowLight.intensity = st.pure ? 0 : 3.5 * st.blow;
+        const yTop = crownY(cyc.epo), yBot = Math.max(crownY(t), yB);
+        portGlow.position.set(R - 0.05, (yTop + yBot) / 2, 0); portGlow.scaling.y = Math.max(0.01, yTop - yBot);
+        portGlowM.alpha = st.pure ? 0 : clamp(exo2 * 1.5, 0, 0.75) * (0.4 + 0.6 * clamp(at(cyc.T, t) / 1400, 0, 1));
+        tBlow2.hidden = st.pure || !(t > cyc.epo && t < cyc.epo + 30);
+        const loadH = clamp((ctx.num("throttle") / 100) * (ctx.num("rpm") / 9000), 0, 1);
+        chamberM.emissiveColor.set(0.45 * loadH + 0.5 * st.blow, 0.12 * loadH + 0.2 * st.blow, 0.02);
+        if (!st.pure) { oilF.density = clamp(0.2 + ctx.num("throttle") / 100, 0, 1); oilF.update(dt, 0.05 + 0.1 * (ctx.num("rpm") / 6000)); }
         // 파워 밸브 · 알갱이
         st.epo += (epoFor(ctx.num("rpm")) - st.epo) * Math.min(1, dtReal * 3);
         pvBlade.position.set(R + 0.3, crownY(st.epo) + 1.3, 0);
@@ -380,6 +432,27 @@ export const twoStroke: Model = {
         const cyc = recompute(), mode = String(ctx.val("graph"));
         g.clearRect(0, 0, w, h); g.font = "11px system-ui, sans-serif";
         const L = 40, Rr = w - 10, T = 16, B = h - 24;
+        if (mode === "map") {
+          // 실린더 벽을 배기 포트 맞은편(부스트 포트)에서 잘라 펼친 그림. 가로: 둘레 각, 세로: 높이
+          const top = D, bot = yB - 1.2, X = (deg: number) => L + (deg / 360) * (Rr - L), Y = (y: number) => T + ((top - y) / (top - bot)) * (B - T);
+          g.fillStyle = "rgba(200,210,220,.14)"; g.fillRect(L, T, Rr - L, B - T);
+          const win = (c: number, w: number, yt: number, col: string, txt: string) => {
+            g.fillStyle = col; g.fillRect(X(c - w / 2), Y(yt), X(c + w / 2) - X(c - w / 2), Y(bot + 0.2) - Y(yt));
+            g.fillStyle = "#e6f6ff"; g.textAlign = "center"; g.fillText(txt, X(c), Y(yt) - 4);
+          };
+          const yEx = crownY(cyc.epo);
+          win(180, 78, yEx, "rgba(255,138,74,.75)", "배기"); win(95, 46, yT, "rgba(63,168,255,.7)", "주 소기"); win(265, 46, yT, "rgba(63,168,255,.7)", "주 소기");
+          win(0 + 14, 28, yT, "rgba(63,168,255,.55)", "부스트"); win(346, 28, yT, "rgba(63,168,255,.55)", "");
+          if (cyc.epo > 93) { g.setLineDash([4, 3]); g.strokeStyle = "#ffd23f"; g.beginPath(); g.moveTo(X(141), Y(crownY(92))); g.lineTo(X(219), Y(crownY(92))); g.stroke(); g.setLineDash([]); g.fillStyle = "#ffd23f"; g.fillText("파워 밸브가 막은 부분", X(180), Y(crownY(92)) - 14); }
+          const yc = crownY(st.th);
+          g.fillStyle = "rgba(220,226,232,.5)"; g.fillRect(L, Y(yc), Rr - L, B - Y(yc));
+          g.fillStyle = "rgba(60,70,80,.9)"; for (const dy of [0.55, 1.05]) g.fillRect(L, Y(yc - dy) - 1, Rr - L, 2);
+          g.strokeStyle = "#ffe14a"; g.lineWidth = 2.5; g.beginPath(); g.moveTo(L, Y(yc)); g.lineTo(Rr, Y(yc)); g.stroke();
+          g.fillStyle = "#06263f"; g.textAlign = "center"; g.fillText("피스톤 (머리가 포트를 가리거나 열어 준다)", (L + Rr) / 2, Math.min(B - 6, Y(yc) + 16));
+          g.fillStyle = "rgba(230,244,255,.8)"; g.textAlign = "left"; g.fillText("실린더 벽을 펼친 그림 (위 = 헤드 쪽)", L + 2, T - 3);
+          g.textAlign = "center"; for (const [d, t2] of [[0, "부스트 쪽"], [90, "뒤"], [180, "배기 쪽"], [270, "앞"], [360, "부스트 쪽"]] as [number, string][]) g.fillText(t2, X(d), h - 8);
+          return;
+        }
         if (mode === "power") {
           const ck = `${ctx.num("throttle")}|${ctx.num("adv")}|${ctx.val("pv")}`;
           if (ck !== st.curveKey) { st.curveKey = ck; st.curve = powerCurve(ctx.num("throttle") / 100, ctx.num("adv"), epoFor, fmep); }

@@ -121,7 +121,7 @@ export const inline4: Model = {
     const crank = makeCrankshaft(ctx, CZ.map((z, i) => ({ z, angle: i === 0 || i === 3 ? 0 : 180 })), { mainZ: [-2, -1, 0, 1, 2].map((k) => k * P), noseZ: L0 - 9, tailZ: L1 + 4 });
     const units = CZ.map((z, i) => {
       const pr = makePistonRod(ctx, 0, String(i + 1), z);
-      const vs = [makeValve(ctx, "in", 0, z - 1.25, { k: 0.78 }), makeValve(ctx, "in", 0, z + 1.25, { k: 0.78 }), makeValve(ctx, "ex", 0, z - 1.25, { k: 0.78 }), makeValve(ctx, "ex", 0, z + 1.25, { k: 0.78 })];
+      const vs = [makeValve(ctx, "in", 0, z - 1.25, { k: 0.78, glow: true }), makeValve(ctx, "in", 0, z + 1.25, { k: 0.78, glow: true }), makeValve(ctx, "ex", 0, z - 1.25, { k: 0.78, glow: true }), makeValve(ctx, "ex", 0, z + 1.25, { k: 0.78, glow: true })];
       const plug = makeSparkPlug(ctx, 0, z);
       const gas = makeGas(ctx, 0, z);
       helpers.push(gas.gas, gas.flame);
@@ -137,6 +137,8 @@ export const inline4: Model = {
     }
     const coverM = M.mat("coverMat", { color: "#b23a30", spec: 0.45, double: true });
     const cover = pair("camCover", 8.6, D + 15.8, D + 17.4, false, coverM, L0, L1);
+    { const sh = ctx.shells[ctx.shells.length - 1]; const dummy = new Mesh("coverDummy", scene); dummy.isVisible = false; sh.shell.isVisible = false; ctx.shells[ctx.shells.length - 1] = { shell: dummy, cut: sh.shell, fullMat: coverM };
+      ctx.shells.push({ shell: new Mesh("coverDummy2", scene), cut: sh.cut, fullMat: coverM }); }   // 잘라 보기에서는 덮개 윗판을 통째로 걷어 밸브가 보이게
     addShell(ctx, box(0.6, 10.4, L1 - L0, 8.6, D + 10.6, 0), box(0.6, 10.4, L1 - L0, -8.6, D + 10.6, 0), coverM);
     info(cover, "헤드 커버", "캠축과 16 개 밸브 기구를 덮는 덮개.");
     const capOil = cyl("oilCap", 3.2, 1.0, V3(4.5, D + 17.9, CZ[1]), "y", M.black); info(capOil, "오일 주입구", "엔진 오일을 붓는 마개.");
@@ -336,7 +338,7 @@ export const inline4: Model = {
     const turbo = buildTurbo(ctx, D, L0, coll, V3(15.6, D - 21, 0), V3(-19.5, D + 13, L0 - 4.6));
     const drive = buildDrivetrain(ctx, L1);
     const radiator = buildRadiator(ctx, D, L0, V3(-9, D + 3, L0 - 16), V3(-6.5, 5.5, L0 - 1.8));
-    const fdial = buildFiringDial(ctx, V3(-2, D + 22.6, 0), Math.PI / 2);
+    const fdial = buildFiringDial(ctx, V3(-4, D + 14, L0 - 18), 0);
     buildBearings(ctx, units.map((u) => u.pr.rod), [-2, -1, 0, 1, 2].map((k) => k * P));
     const mols = units.map((u) => {
       // 흡기 밸브 2 개 · 배기 밸브 2 개 가운데 알갱이 반씩 (앞뒤 밸브 틈을 번갈아 지나게)
@@ -355,10 +357,10 @@ export const inline4: Model = {
     ctx.label("클러치", V3(-6, 12.5, L1 + 5), MD);
     ctx.label("변속기 (5단)", V3(-7.5, 6, L1 + 22), { cls: "val", ...MD });
     ctx.label("라디에이터 · 냉각 팬", V3(0, 19, L0 - 30), { cls: "cool", ...MD });
-    ctx.label("점화 순서 시계", V3(-2, D + 29.4, 0), { cls: "val", ...MD });
+    ctx.label("점화 순서 시계", V3(-4, D + 20.8, L0 - 18), { cls: "val", ...MD });
 
     /* ── 이름표 ── */
-    for (const u of units) ctx.label(`${u.i + 1}번`, V3(-1, D + 2.2, u.z), { cls: "val", maxDist: 140 });
+    const cylTags = units.map((u) => ctx.label(`${u.i + 1}번`, V3(-6.5, D + 15, u.z), { cls: "val", maxDist: 160 }));
     const sTags = units.map((u) => ctx.label("", V3(-R, 0.6, 0), { node: u.pr.piston, maxDist: 130 }));
     ctx.label("크랭크축", V3(-4, -4, CZ[1] + 4.8), MD);
     ctx.label("흡기 캠축", camC[0].add(V3(0, 2.4, CZ[0] - 2)), MD);
@@ -419,6 +421,7 @@ export const inline4: Model = {
         oblique: { label: "비스듬히", target: [0, 10, 0], alpha: Math.PI + 0.65, beta: 1.15, radius: 135 },
         pistons: { label: "피스톤 · 크랭크", target: [0, 4, 0], alpha: Math.PI + 0.15, beta: 1.5, radius: 72 },
         valves: { label: "밸브 · 캠", target: [-1, D + 9, 0], alpha: Math.PI + 0.45, beta: 0.95, radius: 64 },
+        valveAct: { label: "밸브 동작 (흡기·배기)", target: [1, D + 7, 0], alpha: Math.PI + 0.3, beta: 0.66, radius: 54 },
         front: { label: "앞 · 벨트", target: [0, 10, L0 - 5], alpha: -Math.PI / 2 - 0.45, beta: 1.32, radius: 105 },
         back: { label: "뒤 · 시동 모터", target: [2, 0, L1], alpha: Math.PI / 2 + 0.55, beta: 1.3, radius: 85 },
         bottom: { label: "아래 · 밸런스 축", target: [0, -8, 0], alpha: Math.PI + 0.5, beta: 1.95, radius: 80 },
@@ -426,7 +429,7 @@ export const inline4: Model = {
         turbo: { label: "터보차저", target: [17, D - 16, -3], alpha: 0.5, beta: 1.2, radius: 42 },
         drivetrain: { label: "변속기", target: [0, -2, L1 + 18], alpha: Math.PI + 0.55, beta: 1.2, radius: 70 },
         radiator: { label: "라디에이터", target: [0, 6, L0 - 22], alpha: -Math.PI / 2 - 0.6, beta: 1.2, radius: 75 },
-        dial: { label: "점화 순서", target: [-2, D + 20, 0], alpha: Math.PI, beta: 1.45, radius: 48 },
+        dial: { label: "점화 순서", target: [-4, D + 12, L0 - 18], alpha: -Math.PI / 2, beta: 1.45, radius: 40 },
       },
       stroke: () => strokeOf(st.phi),
       setPure(on) { st.pure = on; applyVis(); },
@@ -450,6 +453,12 @@ export const inline4: Model = {
           const ph = wrap(phi - OFF[u.i], 720), th = ph % 360;
           u.pr.set(th);
           for (const [j, v] of u.vs.entries()) v.update(j < 2 ? ph + st.vvt : ph);
+          // 열린 밸브가 빛난다: 흡기 파랑 · 배기 주황 — 이름표에도 표시
+          const li2 = u.vs[0].lift() / 0.95, le2 = u.vs[2].lift() / 0.9;
+          for (const j of [0, 1]) u.vs[j].mat.emissiveColor.set(0.05 * li2, 0.35 * li2, 1.0 * li2);
+          for (const j of [2, 3]) u.vs[j].mat.emissiveColor.set(1.0 * le2, 0.45 * le2, 0.05 * le2);
+          cylTags[u.i].set(`${u.i + 1}번 · ${li2 > 0.05 && le2 > 0.05 ? "흡기·배기 함께 열림 (겹침)" : li2 > 0.05 ? `흡기 밸브 열림 ${(u.vs[0].lift() * 10).toFixed(1)} mm` : le2 > 0.05 ? `배기 밸브 열림 ${(u.vs[2].lift() * 10).toFixed(1)} mm` : "밸브 닫힘"}`);
+          cylTags[u.i].el.className = "tag " + (le2 > 0.05 ? "hot" : li2 > 0.05 ? "cool" : "val");
           if (!st.pure) u.gas.set(th, ph, at(cyc.xb, ph), at(cyc.T, ph));
           const sp = wrap(ph - cyc.spark, 720); u.plug.set(sp < 6 ? 1 - sp / 6 : 0);
           if (!st.pure) {
