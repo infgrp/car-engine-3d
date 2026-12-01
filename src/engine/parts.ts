@@ -1,6 +1,6 @@
 /* 엔진 부품 — 크랭크축 · 커넥팅 로드 · 피스톤 · 밸브 · 캠 · 점화 플러그 · 흐르는 기체 알갱이
  *  좌표: 크랭크축 = z 축, 실린더 = y 축(위), 앞(카메라 쪽) = −z. 크랭크 각 θ 는 앞에서 보아 시계 방향 */
-import { Color3, Mesh, MeshBuilder, PointLight, Scene, StandardMaterial, TransformNode, Vector3, type Material } from "@babylonjs/core";
+import { Color3, Mesh, MeshBuilder, PointLight, Quaternion, Scene, StandardMaterial, TransformNode, Vector3, type Material } from "@babylonjs/core";
 import { extrudeZ, glowMat, info, pipe, spline } from "../core/geom";
 import type { Ctx } from "../core/types";
 import { TAU, V3, clamp, lerp, rad, wrap } from "../core/util";
@@ -247,4 +247,26 @@ export function makePort(ctx: Ctx, name: string, pts: Vector3[], r: number, mat:
   m.metadata = { ...(m.metadata || {}), noShadow: true, noOcclude: true };
   const f = new Flow(ctx.scene, name + "Flow", path, { count: flow.count ?? 30, size: flow.size ?? 0.32, color: flow.color, spread: r * 0.9 });
   return { mesh: m, flow: f, path };
+}
+
+/* ───── 힘 화살표 (길이 = 크기) ───── */
+export function makeArrow(ctx: Ctx, name: string, hex: string, dia = 0.5) {
+  const { scene } = ctx;
+  const n = new TransformNode(name, scene);
+  const m = glowMat(scene, name + "Mat", hex);
+  const sh = MeshBuilder.CreateCylinder(name + "S", { height: 1, diameter: dia, tessellation: 16 }, scene); sh.parent = n; sh.material = m;
+  const hd = MeshBuilder.CreateCylinder(name + "H", { height: dia * 2.6, diameterTop: 0, diameterBottom: dia * 2.4, tessellation: 20 }, scene); hd.parent = n; hd.material = m;
+  for (const q of [sh, hd]) { q.isPickable = false; q.metadata = { noShadow: true, noOcclude: true }; }
+  ctx.glow.addExcludedMesh(sh); ctx.glow.addExcludedMesh(hd);
+  const up = new Vector3(0, 1, 0);
+  return {
+    node: n, meshes: [sh, hd],
+    set(from: Vector3, vec: Vector3) {
+      const L = vec.length(); n.setEnabled(L > 0.08); if (L <= 0.08) return;
+      const d = vec.scale(1 / L), hl = dia * 2.6, sl = Math.max(0.01, L - hl);
+      n.position.copyFrom(from);
+      n.rotationQuaternion = Quaternion.FromUnitVectorsToRef(up, d, n.rotationQuaternion ?? new Quaternion());
+      sh.scaling.y = sl; sh.position.y = sl / 2; hd.position.y = sl + hl / 2;
+    },
+  };
 }

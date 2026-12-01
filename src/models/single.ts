@@ -3,8 +3,11 @@ import { Matrix, Mesh, MeshBuilder, Quaternion, TransformNode, Vector3 } from "@
 import { addShell, extrudeY, info, pipe, slabWithBores, spline } from "../core/geom";
 import type { Ctx, Model, ModelApi } from "../core/types";
 import { V3, clamp, lerp, rad, wrap } from "../core/util";
-import { GEO, STROKE_NAMES, VALVE, computeCycle, fmep, strokeOf, volume, type Cycle } from "../engine/cycle";
-import { Flow, makeCrankshaft, makeGas, makePistonRod, makePort, makeSparkPlug, makeValve } from "../engine/parts";
+import { GEO, STROKE_NAMES, VALVE, computeCycle, crownY, fmep, strokeOf, volume, type Cycle } from "../engine/cycle";
+import { Flow, makeArrow, makeCrankshaft, makeGas, makePistonRod, makePort, makeSparkPlug, makeValve } from "../engine/parts";
+import { makeMolecules } from "../engine/molecules";
+import { Color3, DynamicTexture, StandardMaterial } from "@babylonjs/core";
+import { drawEnergyGraph, drawPistonGraph, energyShares } from "./extraGraphs";
 import { cycleSeconds, speedControls } from "./common";
 import { drawCycleGraph } from "./graph";
 
@@ -20,7 +23,9 @@ export const single: Model = {
     { id: "throttle", label: "가속 페달 (스로틀 열림)", min: 10, max: 100, step: 1, value: 60, unit: " %", hint: "스로틀 밸브를 열수록 공기를 많이 들이마셔 연료도 많이 넣고, 폭발 압력과 힘(토크)이 커진다" },
     { id: "adv", label: "점화 시기 (상사점 전)", min: 0, max: 45, step: 1, value: 20, unit: "°", hint: "불이 다 번지는 데 시간이 걸려 상사점보다 조금 일찍 불을 붙인다. 너무 이르면 압축 중에 압력이 올라 손해이고 노킹이 생기며, 너무 늦으면 압력이 덜 오른다" },
     ...speedControls(22),
-    { id: "graph", type: "select", label: "그래프", value: "pv", options: [["pv", "압력-부피 (P-V) 선도"], ["pt", "크랭크 각에 따른 압력"]] },
+    { id: "graph", type: "select", label: "그래프", value: "pv", options: [["pv", "압력-부피 (P-V) 선도"], ["pt", "크랭크 각에 따른 압력"], ["piston", "피스톤 위치 · 속도"], ["energy", "연료 에너지가 가는 곳"]] },
+    { id: "showMol", type: "check", label: "실린더 속 알갱이 (공기 · 연료 · CO₂ · H₂O)", value: true },
+    { id: "showForce", type: "check", label: "힘 화살표 (가스 압력 · 로드 · 크랭크)", value: true },
     { type: "button", label: "▶▮ 다음 행정까지 움직이고 멈추기", action: "step" },
     { type: "button", label: "▶ 계속 돌리기", action: "run" },
   ],
@@ -33,6 +38,11 @@ export const single: Model = {
       <li><b>배기</b> (피스톤 ↑, 배기 밸브 열림): 다 탄 가스를 밀어낸다.</li>
     </ol>
     <p>네 행정 동안 크랭크축은 <b>두 바퀴</b>, 캠축은 <b>한 바퀴</b> 돈다. 무거운 플라이휠이 폭발 행정에서 얻은 회전 운동 에너지로 나머지 세 행정을 이어 준다.</p>
+    <h3>실린더 속에서 일어나는 일</h3>
+    <p>하늘색 알갱이는 공기(산소·질소), 노란 알갱이는 휘발유 증기이다. 흡입 때 흡기 밸브 쪽부터 차오르고, 압축 때 피스톤이 올라가며 좁은 곳에 빽빽이 눌린다(소용돌이치는 흐름 = 텀블이 잘 섞어 준다). 점화 플러그에서 시작한 불꽃 앞면이 퍼지며 지나간 곳의 알갱이는 <b>이산화 탄소(회색)와 물(흰색)</b>로 바뀌고 뜨겁게 빛난다.</p>
+    <span class="eq">2 C₈H₁₈ + 25 O₂ → 16 CO₂ + 18 H₂O + 열<small>휘발유(옥테인)가 산소와 만나 타는 반응 — 공기 14.7 g 에 연료 1 g 이 알맞은 비율이다</small></span>
+    <h3>힘이 전해지는 길</h3>
+    <p>가스 압력 p 가 피스톤 머리(넓이 A)를 <b>F = p·A</b> 로 민다(주황). 이 힘은 커넥팅 로드를 따라(노랑) 크랭크 핀에 전해지고, 그 가운데 크랭크 반지름에 수직인 성분(초록)만이 크랭크축을 돌리는 토크가 된다. 그래서 상사점 바로 위에서는 압력이 가장 커도 토크가 거의 0 이고, 크랭크가 조금 돈 뒤에 토크가 커진다 — 점화 시기를 그에 맞춰 조절하는 까닭이다.</p>
     <h3>P-V 선도와 일</h3>
     <p>기체가 피스톤에 한 일은 W = ∮ p dV, 곧 P-V 선도의 고리 넓이이다. 폭발 행정의 큰 고리(시계 방향)가 얻는 일, 흡입·배기의 작은 고리(반시계)는 공기를 들이고 내보내는 데 드는 일(펌프 손실)이다. 스로틀을 조금만 열면 흡기 압력이 낮아 펌프 손실이 커진다.</p>
     <span class="eq">η = 1 − 1 / r<sup>γ−1</sup> ≈ 1 − 1/10.5<sup>0.4</sup> ≈ 61 %<small>이상적인 오토 사이클의 열효율(압축비 r 이 클수록 높다). 실제로는 열손실·마찰·불완전 연소로 약 25 ~ 38 %</small></span>
@@ -96,6 +106,61 @@ export const single: Model = {
     // ── 점화 플러그 · 기체 ──
     const plug = makeSparkPlug(ctx, 0, 0);
     const gas = makeGas(ctx, 0);
+    const mol = makeMolecules(scene);
+    ctx.glow.addExcludedMesh(mol.mesh);
+    const aP = makeArrow(ctx, "fGas", "#ff8a3d", 0.6), aRod = makeArrow(ctx, "fRod", "#ffd23f", 0.45), aTq = makeArrow(ctx, "fTq", "#5dff8a", 0.45);
+    const tF = ctx.label("", V3(0, 0, 0), { cls: "hot", maxDist: 120 });
+    // 베어링 셸 · 밸브 시트 · 밸브 가이드
+    const shellM = M.mat("bearingShell", { color: "#d9b44a", metal: true });
+    const bigShell = MeshBuilder.CreateTorus("rodShell", { diameter: 5.0, thickness: 0.25, tessellation: 40 }, scene); bigShell.rotation.x = Math.PI / 2; bigShell.parent = pr.rod; bigShell.material = shellM;
+    info(bigShell, "베어링 셸", "크랭크 핀과 커넥팅 로드 사이의 얇은 반달 모양 금속 판. 사이에 오일 막이 생겨 쇠끼리 닿지 않고 미끄러진다.");
+    for (const z of [-3.6, 3.6]) { const t = MeshBuilder.CreateTorus("mainShell", { diameter: 5.8, thickness: 0.28, tessellation: 40 }, scene); t.rotation.x = Math.PI / 2; t.position.z = z; t.material = shellM; info(t, "메인 베어링 셸", "크랭크축의 메인 저널을 받치는 베어링."); }
+    const seatM = M.mat("seatMat", { color: "#c9a43c", metal: true }), guideM = M.mat("guideMat", { color: "#a67b4b", metal: true });
+    for (const [v, kind] of [[vIn, "in"], [vEx, "ex"]] as const) {
+      const s2 = kind === "in" ? -1 : 1;
+      const seat = MeshBuilder.CreateTorus("valveSeat", { diameter: kind === "in" ? 3.3 : 2.8, thickness: 0.28, tessellation: 36 }, scene);
+      seat.position.copyFrom(v.seat.add(V3(0, 0.12, 0))); seat.rotation.z = -s2 * rad(18); seat.material = seatM;
+      info(seat, "밸브 시트", "밸브가 닫힐 때 꼭 맞물려 앉는 단단한 고리. 여기가 새면 압축이 빠져 힘이 줄어든다.");
+      const gd = MeshBuilder.CreateCylinder("valveGuide", { height: 3.6, diameter: 1.1, tessellation: 16 }, scene);
+      gd.position.copyFrom(v.seat.add(v.dir.scale(3.4))); gd.rotation.z = -s2 * rad(18); gd.material = guideM;
+      info(gd, "밸브 가이드", "밸브 줄기가 곧게 오르내리도록 잡아 주는 관.");
+    }
+    // 점화 신호선 (ECU → 점화 코일)
+    const ecu = MeshBuilder.CreateBox("ecu", { width: 5, height: 3.2, depth: 1.4 }, scene); ecu.position.set(12.5, D + 16, 3.5); ecu.material = M.mat("ecuMat", { color: "#3d4752", spec: 0.4 });
+    info(ecu, "ECU (엔진 제어 장치)", "크랭크 위치 센서로 크랭크 각을 읽어, 알맞은 순간에 점화 코일의 전류를 끊는다. 그 순간 코일에 수만 볼트가 유도되어 플러그에 불꽃이 튄다.");
+    const wPath = spline([V3(10, D + 16, 3.5), V3(5, D + 16.5, 2.5), V3(1.6, D + 12.4, 0.8)], 8);
+    pipe(scene, "ignWire", wPath, 0.18, M.mat("wireMat", { color: "#15181c" }));
+    const pulse = new Flow(scene, "ignPulse", wPath, { count: 10, size: 0.45, color: "#bfe6ff", spread: 0 });
+    // 냉각수 흐름 (워터 재킷)
+    const coolF = [-1, 1].map((s2) => new Flow(scene, "coolFlow", [V3(s2 * (R + 1.2), 9, -0.15), V3(s2 * (R + 1.2), D - 1, -0.15)], { count: 16, size: 0.42, color: "#3fa8ff", spread: 0.5 }));
+    // 4행정 사이클 시계
+    const dialC = V3(-19.5, -5, -1);
+    const dT = new DynamicTexture("dialTex", { width: 512, height: 512 }, scene, true);
+    dT.hasAlpha = true;
+    const dm = new StandardMaterial("dialMat", scene); dm.emissiveTexture = dT; dm.opacityTexture = dT; dm.disableLighting = true; dm.diffuseColor = Color3.Black(); dm.backFaceCulling = false;
+    const dial = MeshBuilder.CreatePlane("cycleDial", { size: 11 }, scene); dial.position.copyFrom(dialC); dial.material = dm; dial.metadata = { noShadow: true, noOcclude: true };
+    ctx.glow.addExcludedMesh(dial);
+    const needle = MeshBuilder.CreateBox("dialNeedle", { width: 0.35, height: 4.4, depth: 0.1 }, scene); needle.setPivotPoint(V3(0, -2.2, 0)); needle.position.copyFrom(dialC.add(V3(0, 2.2, -0.08)));
+    needle.material = M.mat("needleMat", { color: "#ffe14a", unlit: true }); ctx.glow.addExcludedMesh(needle); needle.isPickable = false; needle.metadata = { noShadow: true, noOcclude: true };
+    info(dial, "4행정 사이클 시계", "바늘이 한 바퀴 = 크랭크축 두 바퀴 = 한 사이클. 색 띠는 네 행정, 파랑·주황 눈금은 흡기·배기 밸브가 열리고 닫히는 때, 번개는 점화 시기. 캠축과 같은 빠르기로 돈다.");
+    let dialSpark = -999;
+    const drawDial = (spark: number) => {
+      const g = dT.getContext() as unknown as CanvasRenderingContext2D, c = 256, Rr = 236, A = (phi: number) => ((-90 + phi / 2) * Math.PI) / 180;
+      g.clearRect(0, 0, 512, 512);
+      g.fillStyle = "rgba(6,40,70,.82)"; g.beginPath(); g.arc(c, c, Rr + 14, 0, 2 * Math.PI); g.fill();
+      ["#7fd0ff", "#9fe6a0", "#ffb347", "#c9b7a8"].forEach((col, k) => { g.fillStyle = col; g.beginPath(); g.moveTo(c, c); g.arc(c, c, Rr, A(k * 180), A(k * 180 + 180)); g.closePath(); g.fill(); });
+      g.fillStyle = "rgba(6,40,70,.94)"; g.beginPath(); g.arc(c, c, Rr - 62, 0, 2 * Math.PI); g.fill();
+      g.font = "bold 34px sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = "#06263f";
+      ["흡입", "압축", "폭발", "배기"].forEach((t, k) => { const a = A(k * 180 + 90); g.fillText(t, c + (Rr - 31) * Math.cos(a), c + (Rr - 31) * Math.sin(a)); });
+      const arc = (open: number, dur: number, r: number, col: string) => { g.strokeStyle = col; g.lineWidth = 14; g.lineCap = "round"; g.beginPath(); g.arc(c, c, r, A(open), A(open + dur)); g.stroke(); g.lineCap = "butt"; };
+      arc(VALVE.in.open, VALVE.in.dur, Rr - 80, "#3fa8ff");
+      arc(VALVE.ex.open, VALVE.ex.dur, Rr - 100, "#ff8a4a");
+      const a = A(spark); g.strokeStyle = "#ffe14a"; g.lineWidth = 8; g.beginPath(); g.moveTo(c + (Rr - 112) * Math.cos(a), c + (Rr - 112) * Math.sin(a)); g.lineTo(c + (Rr + 12) * Math.cos(a), c + (Rr + 12) * Math.sin(a)); g.stroke();
+      g.fillStyle = "#e6f6ff"; g.font = "bold 30px sans-serif"; g.fillText("4행정 시계", c, c - 28);
+      g.font = "19px sans-serif"; g.fillStyle = "#3fa8ff"; g.fillText("━ 흡기 밸브 열림", c, c + 6);
+      g.fillStyle = "#ff8a4a"; g.fillText("━ 배기 밸브 열림", c, c + 32); g.fillStyle = "#ffe14a"; g.fillText("━ 점화", c, c + 58);
+      dT.update();
+    };
     // ── 흡기 · 배기 통로 ──
     const portM = M.mat("portGlass", { color: "#cfe8ff", alpha: 0.22, spec: 0.8 });
     const sIn = vIn.seat, sEx = vEx.seat;
@@ -153,11 +218,15 @@ export const single: Model = {
     ctx.label("배기관 · 촉매", V3(15.5, D - 14, -2.2), { cls: "hot", ...MD });
     ctx.label("플라이휠", V3(-10, -6, 12.2), MD);
     ctx.label("오일 팬", V3(6, -11.5, -6.6), MD);
+    ctx.label("4행정 사이클 시계", dialC.add(V3(0, 6, 0)), { cls: "val", ...MD });
+    ctx.label("ECU", V3(12.5, D + 18, 3.5), MD);
+    ctx.label("밸브 시트 · 가이드", vEx.seat.add(V3(1.6, 3.6, -1)), MD);
     const tStroke = ctx.label("", V3(0, D + 1.6, -R - 0.6), { cls: "big", maxDist: 200 });
 
     // ── 상태 ──
     const st = { phi: 330, hold: false, target: -1, cyc: null as Cycle | null, key: "", pure: false };
-    const helpers = [gas.gas, gas.flame, inPort.flow.mesh, exPort.flow.mesh, spray.mesh];
+    const helpers = [gas.gas, gas.flame, inPort.flow.mesh, exPort.flow.mesh, spray.mesh, mol.mesh, dial, needle, pulse.mesh, ...coolF.map((f) => f.mesh), aP.node, aRod.node, aTq.node];
+    const forceVis = () => !st.pure && !!ctx.val("showForce");
     const recompute = () => {
       const k = `${ctx.num("rpm")}|${ctx.num("throttle")}|${ctx.num("adv")}`;
       if (k === st.key && st.cyc) return st.cyc;
@@ -177,6 +246,8 @@ export const single: Model = {
         valves: { label: "밸브 · 캠", target: [0, D + 8, 0], alpha: -Math.PI / 2 - 0.3, beta: 1.3, radius: 36 },
         crank: { label: "크랭크 · 로드", target: [0, 2, 0], alpha: -Math.PI / 2 + 0.45, beta: 1.32, radius: 40 },
         side: { label: "비스듬히", target: [0, 10, 2], alpha: -Math.PI / 2 - 0.75, beta: 1.15, radius: 90 },
+        forces: { label: "힘의 전달", target: [0, 8, 0], alpha: -Math.PI / 2 - 0.05, beta: 1.5, radius: 52 },
+        dial: { label: "사이클 시계", target: [-11, 0, -1], alpha: -Math.PI / 2 + 0.1, beta: 1.52, radius: 46 },
         belt: { label: "뒤 (타이밍 벨트)", target: [0, 18, 12], alpha: Math.PI / 2 - 0.35, beta: 1.25, radius: 80 },
       },
       action(a) {
@@ -184,7 +255,7 @@ export const single: Model = {
         if (a === "run") { st.hold = false; st.target = -1; }
       },
       stroke: () => strokeOf(st.phi),
-      setPure(on) { st.pure = on; for (const m of helpers) m.setEnabled(!on); },
+      setPure(on) { st.pure = on; for (const m of helpers) m.setEnabled(!on); tF.hidden = on; },
       update(dt) {
         const cyc = recompute();
         const sec = cycleSeconds(ctx);
@@ -213,11 +284,39 @@ export const single: Model = {
         thr.rotation.z = -0.5 + (ctx.num("throttle") / 100) * (Math.PI / 2 - 0.15);
         beltTeeth.update(dt, -((4 * Math.PI) / sec) * 2.4 / beltLen);
         tStroke.set(`${STROKE_NAMES[strokeOf(phi)]} 행정`);
+        if (!st.pure) {
+          // 실린더 속 알갱이
+          const molOn = !!ctx.val("showMol"); mol.mesh.setEnabled(molOn);
+          const flameR = xb > 0.002 && xb < 0.999 ? Math.min(GEO.bore, 0.6 + (GEO.bore / 2) * 1.6 * Math.cbrt(xb)) : xb >= 0.999 ? 99 : 0;
+          if (molOn) { mol.update(dt, phi, xb, flameR, 9 / sec); (gas.gas.material as StandardMaterial).alpha *= 0.55; }
+          // 힘 화살표: F = (p − 1 bar)·A → 로드 방향 → 크랭크 핀 접선 성분
+          const fOn = forceVis();
+          for (const a of [aP, aRod, aTq]) a.node.setEnabled(fOn);
+          tF.hidden = !fOn;
+          if (fOn) {
+            const p = at(cyc.p, phi), F = Math.max(0, (p - 1) * 1e5 * GEO.area * 1e-4);
+            const t = rad(th), pin = V3(GEO.r * Math.sin(t), GEO.r * Math.cos(t), 0), yp = crownY(th);
+            const rodDir = V3(0, yp - GEO.compH, 0).subtract(pin).normalize();
+            const Frod = F / Math.max(0.2, rodDir.y);
+            const tang = V3(Math.cos(t), -Math.sin(t), 0);
+            const Ft = Frod * Vector3.Dot(rodDir.scale(-1), tang);
+            const sc = 1 / 2600;
+            aP.set(V3(0, yp + 0.4 + Math.min(14, F * sc), -GEO.bore / 2 - 0.6), V3(0, -Math.min(14, F * sc), 0));
+            aRod.set(pin.add(rodDir.scale(Math.min(11, Frod * sc))).add(V3(0, 0, -2.6)), rodDir.scale(-Math.min(11, Frod * sc)));
+            aTq.set(pin.add(V3(0, 0, -2.8)), tang.scale(Math.sign(Ft) * Math.min(9, Math.abs(Ft) * sc)));
+            aTq.node.setEnabled(Math.abs(Ft) * sc > 0.1);
+            tF.pos.copyFrom(V3(0, yp + 1.2 + Math.min(14, F * sc), -GEO.bore / 2 - 0.6)); tF.set(`가스가 미는 힘 ${(F / 1000).toFixed(1)} kN`); tF.hidden = F * sc < 0.4;
+          }
+          const spk = wrap(phi - cyc.spark, 720); pulse.density = spk > 690 || spk < 1 ? 1 : 0; pulse.update(dt, 2.5);
+          for (const f of coolF) f.update(dt, 0.12 * Math.min(4, 9 / sec));
+          needle.rotation.z = -rad(phi / 2);
+          if (Math.abs(cyc.spark - dialSpark) > 0.1) { dialSpark = cyc.spark; drawDial(cyc.spark); }
+        }
       },
       readouts() {
         const cyc = recompute(), phi = st.phi, rpm = ctx.num("rpm");
         const p = at(cyc.p, phi), V = volume(phi % 360), T = at(cyc.T, phi);
-        const bmep = cyc.imep - fmep(rpm) / 4;    // 실린더 하나: 마찰을 4기통 기준의 1/4 로 나눠 가짐
+        const bmep = cyc.imep - fmep(rpm);        // 마찰 평균 유효 압력은 실린더마다 같다
         const torque = (Math.max(0, bmep) * 1e5 * GEO.vd * 1e-6) / (4 * Math.PI);
         const kW = (torque * rpm * 2 * Math.PI) / 60 / 1000;
         const lin = vIn.lift() * 10, lex = vEx.lift() * 10;
@@ -226,18 +325,26 @@ export const single: Model = {
           ["행정", STROKE_NAMES[strokeOf(phi)], "val"],
           ["흡기 밸브 · 배기 밸브", `${lin > 0.1 ? lin.toFixed(1) + " mm 열림" : "닫힘"} · ${lex > 0.1 ? lex.toFixed(1) + " mm 열림" : "닫힘"}`],
           ["실린더 부피", `${V.toFixed(0)} cm³`],
+          ["피스톤 위치 (상사점에서)", `${((GEO.r + GEO.rod + GEO.compH - crownY(phi % 360)) * 10).toFixed(0)} mm`],
+          ["피스톤을 미는 힘 F = p·A", `${(Math.max(0, (p - 1) * 1e5 * GEO.area * 1e-4) / 1000).toFixed(1)} kN`, p > 20 ? "hot" : ""],
           ["실린더 압력", `${p.toFixed(1)} bar`, p > 30 ? "hot" : ""],
           ["기체 온도", `${(T - 273).toFixed(0)} °C`, T > 1200 ? "hot" : ""],
           ["최고 압력 (상사점 뒤)", `${cyc.pmax.toFixed(0)} bar (${(cyc.phiPmax - 360).toFixed(0)}°)`, cyc.knock ? "bad" : ""],
           ["노킹", cyc.knock ? "위험 — 점화가 너무 이르다" : "없음", cyc.knock ? "bad" : "good"],
           ["도시 열효율 (일 ÷ 연료 열)", `${(cyc.eta * 100).toFixed(0)} %`, "good"],
+          ["연료 열 → 축 일 · 배기 · 냉각", (() => { const e = energyShares(cyc, rpm); return `${(e.work * 100).toFixed(0)} · ${(e.exhaust * 100).toFixed(0)} · ${(e.cooling * 100).toFixed(0)} %`; })()],
           ["한 사이클의 일 (P-V 고리 넓이)", `${cyc.W.toFixed(0)} J`],
           ["이 실린더 토크 · 출력", `${torque.toFixed(0)} N·m · ${kW.toFixed(1)} kW`, "good"],
           ["흡기관 압력", `${cyc.pint.toFixed(2)} bar`],
           ["실제 1초 폭발 횟수", `${(rpm / 120).toFixed(0)} 번 (${rpm} rpm)`],
         ];
       },
-      draw(g, w, h) { const cyc = recompute(); drawCycleGraph(g, w, h, cyc, st.phi, String(ctx.val("graph"))); },
+      draw(g, w, h) {
+        const cyc = recompute(), mode = String(ctx.val("graph"));
+        if (mode === "piston") drawPistonGraph(g, w, h, st.phi, ctx.num("rpm"));
+        else if (mode === "energy") drawEnergyGraph(g, w, h, cyc, ctx.num("rpm"));
+        else drawCycleGraph(g, w, h, cyc, st.phi, mode);
+      },
     };
 
     function box(w: number, h: number, d: number, x: number, y: number, z: number) {
