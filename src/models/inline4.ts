@@ -1,6 +1,6 @@
 /* 직렬 4기통 DOHC 16밸브 엔진 — 크랭크축을 따라 세로로 잘라 본 모형
  *  엔진 좌표: 크랭크축 = z 축(실린더 1 이 −z 앞쪽), 흡기 = −x 쪽, 배기 = +x 쪽. 잘라 낸 쪽 = x < 0 (카메라 쪽) */
-import { Matrix, Mesh, MeshBuilder, Quaternion, TransformNode, Vector3, type AbstractMesh } from "@babylonjs/core";
+import { Matrix, Mesh, MeshBuilder, Quaternion, StandardMaterial, TransformNode, Vector3, type AbstractMesh } from "@babylonjs/core";
 import { addShell, extrudeY, extrudeZ, info, pipe, slabWithBores, spline } from "../core/geom";
 import type { Ctx, Model, ModelApi } from "../core/types";
 import { TAU, V3, clamp, lerp, rad, wrap } from "../core/util";
@@ -11,6 +11,8 @@ import { cycleSeconds, speedControls } from "./common";
 import { drawCycleGraph } from "./graph";
 import { beltLoop } from "./single";
 import { drawTimingGraph } from "./timingGraph";
+import { FINAL, GEARS, TIRE_R, buildBearings, buildDrivetrain, buildFiringDial, buildRadiator, buildTurbo } from "./i4extras";
+import { makeMolecules } from "../engine/molecules";
 
 const P = 9.6;                                 // 실린더 간격
 const CZ = [-1.5 * P, -0.5 * P, 0.5 * P, 1.5 * P];
@@ -35,6 +37,10 @@ export const inline4: Model = {
     ...speedControls(30),
     { id: "vvtOn", type: "check", label: "가변 밸브 타이밍 (VVT) 켜기", value: true, hint: "회전수와 가속 페달에 따라 흡기 캠의 위상을 바꾼다" },
     { id: "graph", type: "select", label: "그래프", value: "torque", options: [["torque", "실린더마다의 토크와 합"], ["timing", "밸브 타이밍 (1번 실린더)"], ["pv", "1번 실린더 P-V 선도"]] },
+    { id: "turbo", type: "check", label: "터보차저 · 인터쿨러 달기", value: false, hint: "배기가스로 터빈을 돌려 공기를 눌러 넣는다. 회전수가 오르면 과급 압력이 늦게 따라 오른다(터보 랙)" },
+    { id: "gear", type: "select", label: "변속 단수", value: "3", options: [["1", "1단 (3.58)"], ["2", "2단 (2.02)"], ["3", "3단 (1.35)"], ["4", "4단 (1.00 직결)"], ["5", "5단 (0.81)"]] },
+    { id: "clutch", type: "check", label: "클러치 페달 밟기 (동력 끊기)", value: false },
+    { id: "showMol", type: "check", label: "실린더 속 알갱이 (공기 · 연료 · CO₂ · H₂O)", value: true },
     { id: "hideIntake", type: "check", label: "흡기 다기관·연료 레일 숨기기", value: false },
     { id: "showFluids", type: "check", label: "엔진 오일·냉각수 흐름 보이기", value: true },
   ],
@@ -54,6 +60,10 @@ export const inline4: Model = {
       <li><b>밸런스 축</b>: 직렬 4기통은 피스톤이 위·아래에서 빨라지는 정도가 달라 크랭크 두 배 빠르기의 떨림(2차 진동)이 남는다. 오일 팬 속 두 축이 서로 반대로 크랭크의 두 배로 돌며 이 떨림을 지운다.</li>
       <li><b>교류 발전기</b>: 보조 벨트로 돌며 <span class="key">전자기 유도</span>로 전기를 만들어 배터리를 충전한다.</li>
     </ul>
+    <h3>터보차저 ('터보차저 · 인터쿨러 달기')</h3>
+    <p>버려지던 배기가스의 에너지로 터빈을 돌리고, 같은 축의 컴프레서가 공기를 눌러 실린더에 더 많이 넣는다. 공기가 많으면 연료도 더 넣을 수 있어 <b>같은 2.0 L 로 더 큰 힘</b>을 낸다. 눌린 공기는 뜨거워져 밀도가 낮아지므로 <b>인터쿨러</b>에서 식힌다. 배기가 충분해야 터빈이 빨리 돌므로, 가속 페달을 밟아도 과급이 조금 늦게 올라온다(<b>터보 랙</b>). 과급하면 압축 끝 온도·압력이 높아 노킹이 잘 일어나므로 점화를 늦춘다.</p>
+    <h3>클러치와 변속기</h3>
+    <p>클러치는 플라이휠과 변속기 사이의 마찰판으로, 밟으면 엔진의 회전을 끊어 기어를 바꾸거나 멈춰 설 수 있게 한다. 변속기는 기어 크기의 비로 회전을 줄여 힘(토크)을 키운다. 바퀴의 토크 = 엔진 토크 × 기어비 × 종감속비(4.06) — 1단은 힘이 세지만 느리고, 5단은 빠르지만 힘이 약하다.</p>
     <p class="note">'🎬 작동만 보기'를 누르면 이름표·기체 색·흐름 알갱이·옆 판을 감추고 엔진의 움직임만 넓게 본다(P 키, Esc 로 돌아옴).</p>`,
   build(ctx: Ctx): ModelApi {
     const { scene, M } = ctx;
@@ -164,7 +174,7 @@ export const inline4: Model = {
     info(tbody, "전자식 스로틀 바디", "가속 페달 센서의 신호로 ECU 가 모터를 돌려 스로틀 밸브를 연다(드라이브 바이 와이어).");
     info(intakeDuct, "흡기 덕트", "공기 거르개에서 온 공기가 스로틀로 들어가는 관. 공기 유량 센서가 들어오는 공기의 양을 잰다.");
     info(map, "흡기압 센서 (MAP)", "서지 탱크 속 압력을 재어 ECU 가 공기량을 계산한다.");
-    intakeParts.push(plenum, tbody, tPlate, tMotor, intakeDuct, map);
+    intakeParts.push(plenum, tbody, tPlate, tMotor, map);
     const rail = cyl("fuelRail", 1.6, L1 - L0 + 2, V3(-12.6, D + 8.6, 0), "z", M.mat("railMat", { color: "#c9cfd4", metal: true }));
     const fuelLine = pipe(scene, "fuelLine", spline([V3(-12.6, D + 8.6, L1 + 1), V3(-13, D + 6, L1 + 4), V3(-15, -6, L1 + 8)], 8), 0.35, M.mat("fuelLineMat", { color: "#3f6b2e", spec: 0.3 }));
     const reg = cyl("fuelReg", 1.6, 1.8, V3(-12.6, D + 10.0, L1 + 0.4), "y", M.brass);
@@ -184,11 +194,11 @@ export const inline4: Model = {
       info(hp, "배기 헤더 (4-2-1)", "실린더마다의 배기관. 1·4 번과 2·3 번을 먼저 짝지어 합친 뒤 하나로 모은다 — 점화 간격이 고른 짝끼리 묶어 배기가 서로 방해하지 않고 오히려 빨아내게 한다.");
     });
     for (const m of [mergeA, mergeB]) pipe(scene, "header2", spline([m, V3(16, D - 12.4, m.z * 0.5), coll], 8), 1.25, hdrM, false);
-    const cat = cyl("catalyst", 5, 7, V3(15.6, D - 17.5, 0), "y", M.mat("catMat", { color: "#9aa3ab", metal: true }));
-    pipe(scene, "exDown", spline([V3(15.6, D - 21, 0), V3(15.6, D - 24, 0), V3(15.6, D - 26, 8), V3(15.6, D - 26, 30)], 8), 1.3, M.darkSteel);
+    const cat = cyl("catalyst", 5, 7, V3(15.6, D - 24.5, 0), "y", M.mat("catMat", { color: "#9aa3ab", metal: true }));
+    pipe(scene, "exDown", spline([V3(15.6, D - 28, 0), V3(15.6, D - 30, 0), V3(17.5, D - 31, 8), V3(17.5, D - 31, 48)], 8), 1.3, M.darkSteel);
     const shield = MeshBuilder.CreateCylinder("heatShield", { height: L1 - L0 - 2, diameter: 16, arc: 0.28, tessellation: 40, sideOrientation: Mesh.DOUBLESIDE }, scene);
     shield.rotation.x = Math.PI / 2; shield.rotation.z = -0.2; shield.position.set(9.5, D - 2, 0); shield.material = M.mat("shieldMat", { color: "#d8dde2", metal: true, alpha: 0.45 }); shield.metadata = { noShadow: true, noOcclude: true };
-    const o2a = cyl("o2a", 1.0, 2.4, V3(17.6, D - 13.2, 0), "x", M.mat("o2Mat", { color: "#c9a227", metal: true })), o2b = cyl("o2b", 1.0, 2.4, V3(18.2, D - 22.5, 0), "x", M.mat("o2Mat", {}));
+    const o2a = cyl("o2a", 1.0, 2.4, V3(17.6, D - 13.2, 0), "x", M.mat("o2Mat", { color: "#c9a227", metal: true })), o2b = cyl("o2b", 1.0, 2.4, V3(18.2, D - 29.5, 0), "x", M.mat("o2Mat", {}));
     info(cat, "삼원 촉매", "백금·팔라듐·로듐이 일산화 탄소·탄화수소는 산화시키고 질소 산화물은 환원시킨다. 연료와 공기가 이론 비율(14.7 : 1)일 때 가장 잘 일한다.");
     info(shield, "열 차단판", "수백 도로 달아오르는 배기 헤더의 열이 다른 부품에 닿지 않게 가린다.");
     info(o2a, "산소 센서 (촉매 앞)", "배기가스 속 산소가 많은지 적은지 재어 ECU 가 연료량을 이론 공연비로 맞춘다.");
@@ -322,6 +332,21 @@ export const inline4: Model = {
     fluidParts.push(oFlow.mesh, ...branches.map((b) => b.mesh), cA.mesh, cB.mesh, gallery);
     helpers.push(...fluidParts);
 
+    /* ── 덧붙이: 터보 · 변속기 · 라디에이터 · 점화 순서 시계 · 베어링 · 실린더 속 알갱이 ── */
+    const turbo = buildTurbo(ctx, D, L0, coll, V3(15.6, D - 21, 0), V3(-19.5, D + 13, L0 - 4.6));
+    const drive = buildDrivetrain(ctx, L1);
+    const radiator = buildRadiator(ctx, D, L0, V3(-9, D + 3, L0 - 16), V3(-6.5, 5.5, L0 - 1.8));
+    const fdial = buildFiringDial(ctx, V3(-2, D + 22.6, 0), Math.PI / 2);
+    buildBearings(ctx, units.map((u) => u.pr.rod), [-2, -1, 0, 1, 2].map((k) => k * P));
+    const mols = units.map((u) => { const m = makeMolecules(scene, 0, u.z, 110); ctx.glow.addExcludedMesh(m.mesh); return m; });
+    helpers.push(fdial.mesh, ...mols.map((m) => m.mesh));
+    ctx.label("터보차저", V3(18.4, D - 12.4, -3.5), { cls: "hot", ...MD });
+    ctx.label("인터쿨러", V3(2, -13.2, L0 - 14), { cls: "cool", ...MD });
+    ctx.label("클러치", V3(-6, 12.5, L1 + 5), MD);
+    ctx.label("변속기 (5단)", V3(-7.5, 6, L1 + 22), { cls: "val", ...MD });
+    ctx.label("라디에이터 · 냉각 팬", V3(0, 19, L0 - 30), { cls: "cool", ...MD });
+    ctx.label("점화 순서 시계", V3(-2, D + 29.4, 0), { cls: "val", ...MD });
+
     /* ── 이름표 ── */
     for (const u of units) ctx.label(`${u.i + 1}번`, V3(-1, D + 2.2, u.z), { cls: "val", maxDist: 140 });
     const sTags = units.map((u) => ctx.label("", V3(-R, 0.6, 0), { node: u.pr.piston, maxDist: 130 }));
@@ -338,7 +363,7 @@ export const inline4: Model = {
     ctx.label("흡기 다기관", V3(-19.5, D + 16.4, CZ[2]), MD);
     ctx.label("연료 레일 · 인젝터", V3(-12.6, D + 9.6, CZ[0]), { cls: "val", ...MD });
     ctx.label("배기 헤더 (4-2-1)", V3(14.4, D - 2, CZ[3]), { cls: "hot", ...MD });
-    ctx.label("삼원 촉매", V3(15.6, D - 15, 0), { cls: "hot", ...MD });
+    ctx.label("삼원 촉매", V3(15.6, D - 22, 0), { cls: "hot", ...MD });
     ctx.label("점화 플러그 · 코일", V3(0, D + 10.6, CZ[3]), MD);
     ctx.label("밸런스 축", V3(-4.6, -7.4, -10), MD);
     ctx.label("오일 필터", V3(-13, 4.4, 6), MD);
@@ -347,12 +372,17 @@ export const inline4: Model = {
     ctx.label("크랭크 위치 센서", V3(-8.4, 0, L1 + 0.9), MD);
 
     /* ── 상태 ── */
-    const st = { phi: 0, cyc: null as Cycle | null, key: "", vvt: 0, pure: false };
+    const st = { phi: 0, cyc: null as Cycle | null, key: "", vvt: 0, pure: false, boost: 1, turboOn: false, retard: 0 };
     const recompute = () => {
       const rpm = ctx.num("rpm"), th = ctx.num("throttle") / 100;
       st.vvt = ctx.val("vvtOn") ? vvtOf(rpm, th) : 0;
-      const k = `${rpm}|${th}|${ctx.num("adv")}|${st.vvt}`;
-      if (k !== st.key || !st.cyc) { st.key = k; st.cyc = computeCycle({ rpm, throttle: th, advance: ctx.num("adv"), vvt: st.vvt }); }
+      const bq = Math.round(st.boost * 50) / 50;
+      const k = `${rpm}|${th}|${ctx.num("adv")}|${st.vvt}|${bq}`;
+      if (k !== st.key || !st.cyc) {
+        st.key = k; st.retard = 0;
+        st.cyc = computeCycle({ rpm, throttle: th, advance: ctx.num("adv"), vvt: st.vvt, boost: bq });
+        while (st.cyc.knock && st.retard < 20) { st.retard += 2; st.cyc = computeCycle({ rpm, throttle: th, advance: ctx.num("adv") - st.retard, vvt: st.vvt, boost: bq }); }
+      }
       return st.cyc;
     };
     const at = (arr: Float32Array, phi: number) => { const i = Math.floor(phi), u = phi - i; return lerp(arr[i % 720], arr[(i + 1) % 720], u); };
@@ -366,6 +396,7 @@ export const inline4: Model = {
       const intakeOn = !ctx.val("hideIntake"), fluidsOn = !!ctx.val("showFluids") && !st.pure;
       for (const m of intakeParts) m.setEnabled(intakeOn && !(st.pure && helpers.includes(m)));
       for (const m of helpers) if (!intakeParts.includes(m)) m.setEnabled(!st.pure && (!fluidParts.includes(m) || fluidsOn));
+      intakeDuct.setEnabled(intakeOn && !st.turboOn);
       shownIntake = intakeOn; shownFluids = fluidsOn;
     };
     applyVis();
@@ -374,18 +405,28 @@ export const inline4: Model = {
       defaultCam: "side",
       graphNote: "흰 선: 네 실린더 토크의 합, 점선: 평균. 위의 행정 띠는 1번 실린더 기준이다.",
       cams: {
-        side: { label: "옆에서 (세로 단면)", target: [0, 10, 0], alpha: Math.PI, beta: 1.45, radius: 128 },
+        side: { label: "옆 단면", target: [0, 13, 0], alpha: Math.PI, beta: 1.45, radius: 135 },
         oblique: { label: "비스듬히", target: [0, 10, 0], alpha: Math.PI + 0.65, beta: 1.15, radius: 135 },
         pistons: { label: "피스톤 · 크랭크", target: [0, 4, 0], alpha: Math.PI + 0.15, beta: 1.5, radius: 72 },
-        valves: { label: "밸브 16 개 · 캠", target: [-1, D + 9, 0], alpha: Math.PI + 0.45, beta: 0.95, radius: 64 },
-        front: { label: "앞 (벨트 · 발전기)", target: [0, 10, L0 - 5], alpha: -Math.PI / 2 - 0.45, beta: 1.32, radius: 105 },
-        back: { label: "뒤 (플라이휠 · 시동 모터)", target: [2, 0, L1], alpha: Math.PI / 2 + 0.55, beta: 1.3, radius: 85 },
-        bottom: { label: "아래 (밸런스 축 · 오일)", target: [0, -8, 0], alpha: Math.PI + 0.5, beta: 1.95, radius: 80 },
+        valves: { label: "밸브 · 캠", target: [-1, D + 9, 0], alpha: Math.PI + 0.45, beta: 0.95, radius: 64 },
+        front: { label: "앞 · 벨트", target: [0, 10, L0 - 5], alpha: -Math.PI / 2 - 0.45, beta: 1.32, radius: 105 },
+        back: { label: "뒤 · 시동 모터", target: [2, 0, L1], alpha: Math.PI / 2 + 0.55, beta: 1.3, radius: 85 },
+        bottom: { label: "아래 · 밸런스 축", target: [0, -8, 0], alpha: Math.PI + 0.5, beta: 1.95, radius: 80 },
         exhaust: { label: "배기 쪽", target: [10, 4, 0], alpha: 0.2, beta: 1.3, radius: 110 },
+        turbo: { label: "터보차저", target: [17, D - 16, -3], alpha: 0.5, beta: 1.2, radius: 42 },
+        drivetrain: { label: "변속기", target: [0, -2, L1 + 18], alpha: Math.PI + 0.55, beta: 1.2, radius: 70 },
+        radiator: { label: "라디에이터", target: [0, 6, L0 - 22], alpha: -Math.PI / 2 - 0.6, beta: 1.2, radius: 75 },
+        dial: { label: "점화 순서", target: [-2, D + 20, 0], alpha: Math.PI, beta: 1.45, radius: 48 },
       },
       stroke: () => strokeOf(st.phi),
       setPure(on) { st.pure = on; applyVis(); },
-      update(dt) {
+      update(dt, dtReal) {
+        // 터보: 목표 과급 압력으로 천천히(터보 랙) 다가간다
+        const tOn = !!ctx.val("turbo");
+        if (tOn !== st.turboOn) { st.turboOn = tOn; turbo.setOn(tOn); applyVis(); }
+        const rpmN = ctx.num("rpm"), thN = ctx.num("throttle") / 100;
+        const bTarget = tOn ? 1 + 0.8 * clamp((rpmN - 1400) / 2600, 0, 1) * Math.pow(thN, 1.3) : 1;
+        st.boost += (bTarget - st.boost) * Math.min(1, dtReal / (bTarget > st.boost ? 1.1 : 0.5));
         const cyc = recompute();
         if (st.key !== lastKey) { lastKey = st.key; tqAvg = calcAvg(cyc); }
         const sec = cycleSeconds(ctx), k10 = 10 / sec;
@@ -413,7 +454,7 @@ export const inline4: Model = {
         camPul[0].rotation.z = -rad(phi + st.vvt) / 2; camPul[1].rotation.z = -rad(phi) / 2;
         alt.rotation.z = -rad(phi) * 2.5;
         bal[0].rotation.z = -rad(phi) * 2; bal[1].rotation.z = rad(phi) * 2;
-        const crankW = (4 * Math.PI) / sec;
+        const crankW = (4 * Math.PI) / sec, load = clamp(thN * (rpmN / 6000) * st.boost, 0, 1.3);
         tTeeth.update(dt, -crankW * 2.5 / tLen); aTeeth.update(dt, -crankW * 5.6 / aLen);
         tPlate.rotation.x = (ctx.num("throttle") / 100) * (Math.PI / 2 - 0.12);
         hdrM.emissiveColor.set(0.35 * (ctx.num("throttle") / 100) * (ctx.num("rpm") / 7000) + 0.02, 0.06 * (ctx.num("throttle") / 100), 0.01);
@@ -423,6 +464,22 @@ export const inline4: Model = {
           cA.update(dt, 0.1 * rf * Math.min(3, k10)); cB.update(dt, 0.08 * rf * Math.min(3, k10));
         }
         if (!st.pure && shownIntake) railFlow.update(dt, 0.25);
+        // 덧붙이 움직임
+        turbo.update(dt, crankW * 6, load, clamp((st.boost - 1) / 0.8, 0, 1), !st.pure && !!ctx.val("showFluids"));
+        drive.update(dt, rad(phi), crankW, !ctx.val("clutch"), Number(ctx.val("gear")));
+        radiator.update(dt, 6 + 10 * clamp(rpmN / 6000, 0, 1), Math.min(3, k10), !st.pure && !!ctx.val("showFluids"));
+        if (!st.pure) {
+          fdial.draw(units.map((u) => wrap(phi - OFF[u.i], 720)));
+          const molOn = !!ctx.val("showMol");
+          units.forEach((u, i) => {
+            mols[i].mesh.setEnabled(molOn);
+            if (!molOn) return;
+            const ph = wrap(phi - OFF[u.i], 720), xb = at(cyc.xb, ph);
+            const fr = xb > 0.002 && xb < 0.999 ? Math.min(GEO.bore, 0.6 + (GEO.bore / 2) * 1.6 * Math.cbrt(xb)) : xb >= 0.999 ? 99 : 0;
+            mols[i].update(dt, ph, xb, fr, Math.min(4, 9 / sec));
+            (u.gas.gas.material as StandardMaterial).alpha *= 0.55;
+          });
+        }
         const wantI = !ctx.val("hideIntake"), wantF = !!ctx.val("showFluids") && !st.pure;
         if (wantI !== shownIntake || wantF !== shownFluids) applyVis();
       },
@@ -443,13 +500,15 @@ export const inline4: Model = {
           ["평균 토크 (마찰 뺌)", `${torque.toFixed(0)} N·m`, "good"],
           ["출력", `${kW.toFixed(0)} kW (${(kW * 1.36).toFixed(0)} 마력)`, "good"],
           ["흡기 캠 위상 (VVT)", st.vvt ? `${st.vvt}° 앞당김` : "기본 위치"],
+          ["과급 압력 (터보)", st.turboOn ? `${(st.boost - 1).toFixed(2)} bar (터빈 약 ${Math.round((30000 + 150000 * clamp((st.boost - 1) / 0.8, 0, 1)) / 1000) * 1000} rpm)` : "자연 흡기", st.turboOn ? "val" : ""],
+          ["변속 · 차 속도", ctx.val("clutch") ? "클러치 끊김 (중립과 같음)" : (() => { const g = Number(ctx.val("gear")), r = GEARS[g - 1]; return `${g}단 · ${((rpm / r / FINAL) * 2 * Math.PI * TIRE_R * 60 / 1000).toFixed(0)} km/h · 바퀴 토크 ${(torque * r * FINAL * 0.9).toFixed(0)} N·m`; })(), "good"],
           ["인젝터 분사 시간", `${pw.toFixed(1)} ms (한 번에 ${(mf * 1e6).toFixed(0)} mg)`],
           ["연료 소비", `${fuelLh.toFixed(1)} L/h`],
           ["흡기관 압력", `${cyc.pint.toFixed(2)} bar`],
           ["오일 압력 · 냉각수", `${(1 + rpm / 1600).toFixed(1)} bar · 90 °C`],
           ["캠축 · 밸런스 축 · 발전기", `${(rpm / 2).toFixed(0)} · ${(rpm * 2).toFixed(0)} · ${(rpm * 2.5).toFixed(0)} rpm`],
           ["배기량 · 압축비", `${((GEO.vd * 4) / 1000).toFixed(2)} L · ${GEO.cr} : 1`],
-          ["노킹", cyc.knock ? "위험 — 노크 센서가 점화를 늦춤" : "없음", cyc.knock ? "bad" : "good"],
+          ["노크 제어 (점화 늦춤)", st.retard ? `노크 센서가 감지 → ${st.retard}° 늦춤 (실제 점화 상사점 전 ${ctx.num("adv") - st.retard}°)` : "노킹 없음", st.retard ? "warn" : "good"],
         ];
       },
       draw(g, w, h) {
